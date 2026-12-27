@@ -122,6 +122,6 @@
   noUndo: "Puedes deshacer una importación, menos la de {moves}: esos mods se mueven en vez de copiarse.",
   sends: "gachamod envía informes de errores y qué funciones se usan, nunca tus mods. Las dos cosas se desactivan en Configuración.",
   helpTitle: "¿Se rompió algo?",
-  helpText: "Veo lo que me mandas y lo arreglo cuando puedo. Comenta aquí, en español si quieres, o {issues}.",
+  helpText: "gachamod es enorme y es mi primera app de verdad, así que no puedo probarlo todo por mi cuenta. Veo lo que me mandas y lo arreglo cuando puedo. Comenta aquí, en español si quieres, o {issues}. También acepto pull requests.",
   issues: "abre un issue en GitHub",
 };

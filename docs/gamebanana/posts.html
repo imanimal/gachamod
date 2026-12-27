@@ -343,7 +343,7 @@ const EN = {
   sends: "gachamod sends crash reports and which features get used, never your mods. Both turn off in Settings.",
 
   helpTitle: "Something broken?",
-  helpText: "I'll see what you sent, and fix it when I can. Comment here or {issues}.",
+  helpText: "gachamod is huge and my first proper app, so I can't test all of it alone. I'll see what you sent, and fix it when I can. Comment here or {issues}. Pull requests are welcome too.",
   issues: "open an issue on GitHub",
 };
 
@@ -469,7 +469,7 @@ function steps(T, g, L) {
 function know(T, g, L) {
   const t = say(T, g, L), keys = (...k) => ul(k.filter(Boolean).map(t));
   return keys("unsigned", g.community ? "antiLoader" : g.id === "sp" ? "antiSp" : g.id === "nte" ? "antiNte" : "antiXxmi")
-    + fold(t("smallTitle"), keys(g.pak && (g.f7 ? "laterSp" : "later"), g.moves?.length && "noUndo", "sends"));
+    + fold(t("smallTitle"), keys(g.pak && (g.f7 || g.short === "NTE" ? "laterSp" : "later"), g.moves?.length && "noUndo", "sends"));
 }
 
 /** Gives a text of T by key, with the {words} filled in for the game. */

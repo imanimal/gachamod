@@ -168,7 +168,7 @@ export default function App() {
           <button type="button" className="icon-btn close" onClick={() => setDownloading(false)} title="Close" aria-label="Close">×</button>
           <b>Downloading gachamod</b>
           <p>If Windows blocks the installer, click More info, then Run anyway.</p>
-          <p className="hint">Help, I&apos;m poor! <Out href={KOFI}>Ko-fi</Out></p>
+          <p className="hint">Help, I&apos;m poor: <Out href={KOFI}>Ko-fi</Out></p>
         </aside>
       )}
     </>

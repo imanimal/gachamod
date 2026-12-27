@@ -145,6 +145,6 @@ When you're done: `node docs/gamebanana/build.mjs` lists what's missing, too lon
 | noUndo | You can undo an import, except from {moves}. Those mods move instead of being copied. | 130 / 78 |  |
 | sends | gachamod sends crash reports and which features get used, never your mods. Both turn off in Settings. | 150 / 90 | Settings by the app's own word |
 | helpTitle | Something broken? | 40 / 24 | the owner's line |
-| helpText | I'll see what you sent, and fix it when I can. Comment here or {issues}. | 150 / 90 | the owner's line. Say they can write in their own language. {issues} is the link below |
+| helpText | gachamod is huge and my first proper app, so I can't test all of it alone. I'll see what you sent, and fix it when I can. Comment here or {issues}. Pull requests are welcome too. | 240 / 144 | the owner's line. Say they can write in their own language. {issues} is the link below |
 | issues | open an issue on GitHub | 40 / 24 | the link's words, as they stand inside helpText |
 <!-- /texts -->

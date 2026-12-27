@@ -31,7 +31,7 @@ Free, for Windows 10 and 11. Runs on XXMI, which gets installed for you.
   tested it in Genshin and ZZZ, but it's on in every XXMI game.
 - **Your toggles stay put.** Set a mod up once, and everything's still like that next time you play.
 - **Fix mods after patches.** See which mods a patch broke, and fix the ones that can be fixed.
-- **Bring your mods over.** From JASM, XXMM, IMM and 25 more, in one click.
+- **Bring your mods over.** From JASM, XXMM, IMM and 28 more, in one click.
 - **Swap your whole setup.** Save what you've got on as a profile, and switch with a hotkey.
 - **Every key in one list.** Press F8 for every key of every mod you've got on. You can change them there, too.
 - **Look at mods in 3D.** Turn them around before you put them on.
@@ -53,17 +53,17 @@ Works with a mouse, a keyboard or a controller, in English, 简体中文, 繁體
 | Game | Loader | Swap mid-game | Fixes patches up to |
 | --- | --- | --- | --- |
 | Genshin Impact | XXMI | On | 7.2 |
-| Honkai: Star Rail | XXMI | Turn it on in Settings | 3.4 |
-| Zenless Zone Zero | XXMI | On | 3.3 |
-| Wuthering Waves | XXMI | Turn it on in Settings | 3.7 |
-| Arknights: Endfield | XXMI | Turn it on in Settings | No fixes yet |
-| Honkai Impact 3rd | XXMI | Turn it on in Settings | No fixes |
-| Neverness to Everness | One of its own, which gachamod sets up | No | No fixes |
-| Silver Palace | None needed | No | No fixes |
+| Honkai: Star Rail | XXMI | On | 3.4, some characters 4.6 |
+| Zenless Zone Zero | XXMI | On | 3.4 |
+| Wuthering Waves | XXMI | On | 3.8 |
+| Arknights: Endfield | XXMI | On | 1.6, not tried in the game yet |
+| Honkai Impact 3rd | XXMI | On | No fixes |
+| Neverness to Everness | One of its own, which gachamod sets up | Asks the first time | No fixes |
+| Silver Palace | None needed | Asks the first time | No fixes |
 | Punishing: Gray Raven, Persona 5: The Phantom X, Girls' Frontline 2, Identity V, Stella Sora, Action Taimanin | Their own 3DMigoto loader | No | No fixes |
 
 Swapping mid-game is on in every XXMI game, but has only been tested in Genshin and ZZZ. You can turn it off in Settings,
-In game. In Silver Palace gachamod asks the first time you press Play, and in Neverness a change shows at the next start.
+In game. In Silver Palace and Neverness gachamod asks the first time you press Play.
 
 ## Get started
 
@@ -94,8 +94,11 @@ other managers. The managers gachamod knows are in [docs/managers.md](docs/manag
 - **The rules.** Mods are against these games' rules, whichever manager you use. Players have used skins for years, and we
   don't know of a ban wave over them.
 
-Something broke? Press ? at the top of the app, then Send feedback, or
-[open an issue](https://github.com/imanimal/gachamod/issues).
+## Found a bug?
+
+gachamod is my first proper app, and a big one. I can't test every corner of it by myself, so tell me when something breaks:
+press ? at the top of the app, then Send feedback, or [open an issue](https://github.com/imanimal/gachamod/issues). Want to
+fix it yourself, or have your chatbot do it? Send a pull request. [CONTRIBUTING.md](CONTRIBUTING.md) is written for chatbots.
 
 ## Build it yourself
 
@@ -110,7 +113,8 @@ The rest is in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 
-Share gachamod all you want, as long as you don't change anything ([CC BY-ND 4.0](LICENSE)). gachamod isn't affiliated
+Share gachamod all you want, as long as you don't change anything ([CC BY-ND 4.0](LICENSE)). Changes go in as pull
+requests. gachamod isn't affiliated
 with any game company. The people behind XXMI, 3DMigoto and the fix data are in the
 [credits](docs/gamebanana/README.md#credits).
 

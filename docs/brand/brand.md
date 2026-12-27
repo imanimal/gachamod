@@ -109,7 +109,7 @@ The website's are in `site/src/words.tsx`. The same words go everywhere else, sh
 | --- | --- | --- | --- |
 | cover | gachamod | (none) | "Covers" above |
 | install | Installing mods | GameBanana is in the app. Press Install and the mod's on. | Browse: a few mod cards, one installing |
-| swap | Changing skins | F7 opens a menu over the game. Pick a skin and your character's wearing it. (Silver Palace: Turn it on in Settings first.) | the F7 menu, a character's skins |
+| swap | Changing skins | F7 opens a menu over the game. Pick a skin and your character's wearing it. (Silver Palace and NTE ask the first time.) | the F7 menu, a character's skins |
 | fix | After a patch | Patches break mods. gachamod shows you which ones, and fixes the ones that can be fixed. | Problems: broken mods, one just fixed |
 | move | Switching managers | From JASM, XXMM, IMM and 28 more, in one click. (That is all games: a game's own card and page say its own count, Genshin 15 more, Star Rail 13, ZZZ 19, WuWa 12. Endfield: From JASM, IMM, Hestia and 6 more, in one click. HI3: From FlairX and Nahida Desktop, in one click. Silver Palace: From Aurora, Silverium and Silver Palace Mod Manager, in one click. NTE: From Aurora, in one click.) | Mods from other managers |
 | profiles | Profiles | Save what you've got on, and switch between setups with a hotkey. | Profiles with hotkeys |
@@ -139,7 +139,7 @@ The owner's list for the store pages (2026-12-24), in this order of weight. `doc
 ## True things to keep true
 
 - Swapping mid-game is on by default in every XXMI game. It was tested in Genshin and ZZZ, so don't write "tested" for the others. Silver Palace
-  asks at the first Play, since Silverium goes into the game. In NTE a change shows at the next start.
+  asks at the first Play, since Silverium goes into the game. NTE asks the same way, for Anomaly.
 - Fixes cover the patches in `crates/gacha-core/data/fixes` (2026-12-22): ZZZ to 3.4, WuWa to 3.8, Star Rail to 3.4 and some
   characters to 4.6, Genshin to 7.2, Endfield to 1.6 (nobody has seen those in the game yet). Genshin's come from the table of Fix All
   Character Mods by SilentNightSound (gamebanana.com/tools/16433), credited with their name, that link and their Ko-fi (ko-fi.com/silentnightsound). Never write that somebody gave their OK. HI3, Silver Palace, NTE and the community games have no fixes. Say how far wherever a fix is promised for one

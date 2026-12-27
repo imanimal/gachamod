@@ -104,7 +104,7 @@ the game has the card. One that isn't there is left out, on the page and in the 
   without the game (`claude-docs/silver-palace.md`). NTE: the same for gachamod's mod loader (`claude-docs/neverness.md`).
 - Endfield: nobody has seen a fix from the data work in the game, and the page says so. Change `fixNew` once somebody has.
 - After a game update: raise `fix` in `GAMES` when the data grew. `build.mjs` says when the two differ.
-- F7 is on by default in every XXMI game (live.rs `on_start`). In Silver Palace gachamod asks the first time, and in Neverness a change shows at the next start.
+- F7 is on by default in every XXMI game (live.rs `on_start`). In Silver Palace and Neverness gachamod asks the first time.
 - Toggles of a mod turned on mid-game come back at the next start, so never write "next time you turn it on".
 - After the first release, ask GameBanana staff for 1-click install and Remote Install (their wiki page 1999). The app
   already handles both; `docs/research.md` section 2.6 has the formats. Tell them: scheme `gachamod`, link

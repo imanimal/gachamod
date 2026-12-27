@@ -122,6 +122,6 @@
   noUndo: "匯入可以復原，只有 {moves} 不行：那邊的模組是直接移過來的，不是複製。",
   sends: "gachamod 會傳送當機報告和功能使用情況，絕不會傳送你的模組。兩樣都能在「設定」裡關掉。",
   helpTitle: "出問題了？",
-  helpText: "你傳的我都會看，能修的時候就修。在這裡留言，或是{issues}，寫中文就好。",
+  helpText: "gachamod 很龐大，又是我第一個正式的應用程式，光靠我自己測不完。你傳的我都會看，能修的時候就修。在這裡留言，或是{issues}，寫中文就好。也歡迎送 pull request。",
   issues: "到 GitHub 開 issue",
 };

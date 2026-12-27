@@ -46,7 +46,7 @@ const NOTES = {
   knowTitle: [40],
   unsigned: [130, "More info and Run anyway: the words on Windows' own message in that language"], antiXxmi: [110], antiLoader: [110], antiSp: [90], antiNte: [110],
   smallTitle: [30], later: [120], laterSp: [100, "Silver Palace"], noUndo: [130], sends: [150, "Settings by the app's own word"],
-  helpTitle: [40, "the owner's line"], helpText: [150, "the owner's line. Say they can write in their own language. {issues} is the link below"], issues: [40, "the link's words, as they stand inside helpText"],
+  helpTitle: [40, "the owner's line"], helpText: [240, "the owner's line. Say they can write in their own language. {issues} is the link below"], issues: [40, "the link's words, as they stand inside helpText"],
 };
 const note = (key) => NOTES[key] ?? (/^has/.test(key) ? ITEM : /^in[A-Z]/.test(key) ? GROUP : [100]);
 

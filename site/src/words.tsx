@@ -15,7 +15,7 @@ export const COMPARE: { what: string; hand: string; here: string }[] = [
   { what: "Set up", hand: "Find a loader, then the Mods folder", here: "Pick your game" },
   { what: "Get a skin", hand: "Download, unzip, drag", here: "Press Install" },
   { what: "Change skins", hand: "Rename folders, press F10", here: "Press F7 and pick one" },
-  { what: "A patch breaks a mod", hand: "Dig through the comments for a fix", here: "See what broke, press Fix all" },
+  { what: "A patch breaks a mod", hand: "Search for a fix on Gamebanana", here: "See what broke, press Fix all" },
 ];
 
 interface Says { title: string; line: string; alt: string; note?: ReactNode }
@@ -27,11 +27,11 @@ const PAKS: Says = { title: "Broken mods", line: "See which mods are broken or g
   alt: "The list of mods with problems: one that's only partly there and two for the same character, each with a button" };
 
 export const BIG_CARDS: CardWords[] = [
-  { id: "install", title: "Installing mods", line: "GameBanana is in the app. Press Install and the mod's on.",
+  { id: "install", title: "Installing mods", line: "GameBanana is in-app. Press Install and the mod loads immediately.",
     alt: "Mods from GameBanana in the app, one of them installing", game: "hsr" },
   { id: "swap", title: "Changing skins", line: "Press F7 in the game and pick a skin.",
     alt: "The menu over the game: tabs for mods, keys, profiles, browsing and downloads, and one character's skins, one being picked", game: "gi",
-    note: "Silver Palace asks you the first time. NTE shows a new skin the next time you start the game." },
+    note: "(Silver Palace and Neverness to Everness will prompt you the first time)" },
   { id: "fix", title: "After a patch", line: "See which mods a patch broke, and fix the ones that can be fixed.",
     alt: "Mods a game update broke, each with its picture and a Fix button, and Fix all over them", game: "ww", on: { sp: PAKS, nte: PAKS },
     note: <>Genshin&apos;s fixes are {bySilent}.</> },
@@ -67,13 +67,13 @@ export const PLAIN: { title: string; text: string }[] = [
 export const CHIPS = ["Hide or blur adult mods", "Share your library as a file", "Shows which mods have updates"];
 
 export const STEPS: { title: string; text: string }[] = [
-  { title: "Run the installer", text: "Windows warns you, since it isn't signed yet. Click More info, then Run anyway." },
-  { title: "Pick your game", text: "No XXMI yet? gachamod installs it." },
+  { title: "Run the installer", text: "Windows might give you a warning. Click More info, then Run anyway." },
+  { title: "Pick your game", text: "No XXMI yet? gachamod will install it for you." },
   { title: "Press Install on a mod, then Play", text: "Your game starts with the mod on." },
 ];
 
 /** Under the app's window. */
-export const THEME_LINE = "The mod manager is designed to look like your favorite game. Try out these seven:";
+export const THEME_LINE = "gachamod is designed to look like your favorite game. Try out the themes:";
 
 /** "Imported" in docs/managers.md, one per row there. The count is in brand.md and BIG_CARDS. */
 export const MANAGERS = [
@@ -98,26 +98,26 @@ export const FIXED_BY: { game: string; people: [name: string, link: string, kofi
 
 export const RISKS: { id: string; title: string; text: ReactNode }[] = [
   { id: "installer", title: "The Windows warning",
-    text: "The installer isn't signed yet. Click More info, then Run anyway." },
+    text: "The installer isn't signed, and you might've encountered this with other open source apps. Click More info, then Run anyway. I promise no harm will come to you." },
   { id: "antivirus", title: "Antivirus may delete d3d11.dll",
-    text: <>XXMI needs that file, and Defender flags it now and then. <Out href="https://github.com/SpectrumQT/XXMI-Launcher">XXMI&apos;s GitHub page</Out> has more on&nbsp;that.</> },
-  { id: "sends", title: "What gachamod sends",
-    text: "Anonymous crash reports, and which features get used. You can turn both off. Your mods never get uploaded." },
+    text: <>XXMI needs d3d11.dll, and Defender flags it now and then. <Out href="https://github.com/SpectrumQT/XXMI-Launcher">XXMI&apos;s GitHub page</Out> has more on&nbsp;that.</> },
+  { id: "sends", title: "What happens to my data?",
+    text: "Anonymous crash reports, and which features get used get sent to me. You can turn both off. gachamod can use your mods to generate \"For you\" suggestions on-device. I won't ever see what mods you have installed. Trust me. I don't want to know." },
 ];
 
 export const FAQ: { id: string; q: string; a: ReactNode }[] = [
   { id: "faq-games", q: "Which games work?",
-    a: "Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Wuthering Waves, Arknights: Endfield and Honkai Impact 3rd through XXMI. Silver Palace doesn't need a mod loader, and gachamod sets up the one Neverness to Everness needs. Both show changes the next time they start, unless you turn on changing skins mid-game in Silver Palace. Punishing: Gray Raven, Identity V and a few others work too, just with their own loaders and without the in-game menu." },
+    a: "Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Wuthering Waves, Arknights: Endfield and Honkai Impact 3rd through XXMI. Silver Palace doesn't need a mod loader, and gachamod sets up the one Neverness to Everness needs. Both show changes the next time they start, unless you turn on changing skins mid-game. Punishing: Gray Raven, Identity V and a few others work too, just with their own loaders and without the in-game menu." },
   { id: "faq-xxmi", q: "Do I need XXMI?",
     a: "For Genshin, Star Rail, ZZZ, WuWa, Endfield and HI3, yes. gachamod installs XXMI for you, or uses the one you already have. Silver Palace, NTE and the games with their own loader don't need XXMI." },
   { id: "faq-cli", q: "Can a chatbot do it for me?",
     a: <>Yes, if it can run programs on your PC, like Claude Code, Codex or Gemini CLI. Open Settings, AI helper in gachamod, press Copy instructions, and paste them into your chatbot. Then say what you&nbsp;want.</> },
   { id: "faq-fixes", q: "Which patches can it fix?",
-    a: <>ZZZ up to 3.4, WuWa up to 3.8, Star Rail up to 3.4 (some characters 4.6) and Genshin up to 7.2. Endfield up to 1.6, but nobody&apos;s tried that in the game yet. Genshin&apos;s fixes are {bySilent}.</> },
+    a: <>ZZZ up to 3.4, WuWa up to 3.8, Star Rail up to 3.4 (some characters 4.6) and Genshin up to 7.2. Endfield up to 1.6. Your mileage may vary. Genshin&apos;s fixes are {bySilent}.</> },
   { id: "faq-rules", q: "Are mods allowed?",
-    a: "Mods are against these games' rules, whichever manager you use. Players have used skins for years, and we don't know of a ban wave over them." },
+    a: "Mods are *technically* against these games' rules, whichever manager you use. Players have used skins for years, though, and I don't know of any ban wave happening over them." },
   { id: "faq-broken", q: "Something broke?",
-    a: <>Comment on gachamod&apos;s GameBanana page or <Out href={`${REPO}/issues`}>open an issue</Out>. I&apos;ll see what you sent, and fix it when I&nbsp;can.</> },
+    a: <>gachamod is huge, so I can&apos;t test all of it by myself. Tell me what broke on gachamod&apos;s GameBanana page or <Out href={`${REPO}/issues`}>open an issue</Out>. I&apos;ll fix it as soon as I&nbsp;see your issue. Want to fix it yourself, or have your chatbot do it? Send a pull&nbsp;request.</> },
   { id: "faq-free", q: "Is gachamod free?",
     a: <>Yes. No ads, and nothing's locked. If you want to leave a tip, there&apos;s a <Out href={KOFI}>Ko-fi</Out>.</> },
   { id: "faq-updates", q: "How do updates work?",
@@ -125,5 +125,5 @@ export const FAQ: { id: string; q: string; a: ReactNode }[] = [
   { id: "faq-os", q: "Mac or Linux?",
     a: "Just Windows 10 and 11 for now." },
   { id: "faq-source", q: "Where's the source?",
-    a: <>On <Out href={REPO}>GitHub</Out>. Share gachamod all you want, as long as you don&apos;t change anything (CC BY-ND 4.0).</> },
+    a: <>On <Out href={REPO}>GitHub</Out>. Share gachamod all you want, as long as you don&apos;t change anything (CC BY-ND 4.0). Changes go in as pull&nbsp;requests.</> },
 ];

@@ -122,6 +122,6 @@
   noUndo: "导入可以撤销，只有 {moves} 不行：那边的 Mod 是直接移过来的，不是复制。",
   sends: "gachamod 会发送崩溃报告和功能使用情况，绝不会发送你的 Mod。两样都能在“设置”里关掉。",
   helpTitle: "出问题了？",
-  helpText: "你发的我都会看，能修的时候就修。在这里评论，或者{issues}，写中文就行。",
+  helpText: "gachamod 很庞大，又是我第一个正式的应用，光靠我自己测不完。你发的我都会看，能修的时候就修。在这里评论，或者{issues}，写中文就行。也欢迎提 pull request。",
   issues: "去 GitHub 提 issue",
 };

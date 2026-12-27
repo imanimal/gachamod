@@ -53,7 +53,7 @@ Post (put the GameBanana page of the game you're posting about in the last line)
 Name a feature, we have it. gachamod is a free mod manager for gacha games, on Windows 10 and 11.
 
 - One click import. The last mod manager you'll ever need. Your mods, presets and what you had on come over from JASM, XXMM, IMM and 28 more.
-- F7 menu in the game. Install mods, change toggles, switch skins and profiles mid-game. Works right away in Genshin, ZZZ, Star Rail, WuWa, Endfield and HI3. Silver Palace asks you the first time. In NTE a change shows the next time you start the game.
+- F7 menu in the game. Install mods, change toggles, switch skins and profiles mid-game. Works right away in Genshin, ZZZ, Star Rail, WuWa, Endfield and HI3. Silver Palace and NTE ask you the first time.
 - Pick your game, press Install, press Play. gachamod sets up the rest.
 - Looks just like your game.
 - You don't even have to touch your mods. There's a command line, so Claude Code, Codex or Gemini CLI can do it all for you.
@@ -62,7 +62,7 @@ Patch broke your mods? gachamod shows you which ones and fixes what can be fixed
 
 Before you download: the installer isn't signed yet: click More info, then Run anyway. gachamod sends crash reports and which features get used, never your mods. Both turn off in Settings.
 
-Something broken? I'll see what you sent, and fix it when I can.
+gachamod is huge, and my first proper app, so I can't test all of it alone. Something broken? I'll see what you sent, and fix it when I can. Or fix it yourself and send a pull request.
 
 Whose mods are in the pictures: https://github.com/imanimal/gachamod/blob/main/docs/brand/credits.md
 If one is yours and you want it out, tell me here.

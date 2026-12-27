@@ -20,7 +20,7 @@ export const End = memo(function End() {
       <section className="wrap support" id="support" aria-labelledby="support-title">
         <h2 id="support-title">Support</h2>
         <div>
-          <p>Help, I&apos;m poor! I make gachamod on my own and it&apos;s staying free, so if you want to throw something my way, there&apos;s a Ko-fi. Say so in the message if you want your name here and in the&nbsp;app.</p>
+          <p>Help, I&apos;m poor! I make gachamod on my own for free, so if you want to throw something my way, there&apos;s a Ko-fi. If you want to be credited somewhere (anywhere, I dont care), just put it in your donation message!</p>
           {supporters.length > 0 && <ul className="supporters">{supporters.map((s) => <li key={s.name}>{s.link ? <Out href={s.link}>{s.name}</Out> : s.name}</li>)}</ul>}
         </div>
         <Out className="btn" href={KOFI}>Leave a tip on Ko-fi</Out>
@@ -28,7 +28,7 @@ export const End = memo(function End() {
       <section className="wrap support" id="fixers" aria-labelledby="fixers-title">
         <h2 id="fixers-title">Fixes</h2>
         <div>
-          <p>When a patch breaks a mod, gachamod fixes that with other people&apos;s work. Thank&nbsp;you!</p>
+          <p>When a patch breaks a mod, gachamod fixes that with help from the community. Thank&nbsp;you!</p>
           <ul className="fixers">{FIXED_BY.map((f) => <li key={f.game}>{f.game}: {f.people.map(([name, link, kofi], i) => <span key={name}>{i > 0 && ", "}<Out href={link}>{name}</Out>{kofi && <> (<Out href={kofi}>Ko-fi</Out>)</>}</span>)}</li>)}</ul>
         </div>
       </section>
