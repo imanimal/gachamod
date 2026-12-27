@@ -99,7 +99,7 @@ function Host() {
               <div className="row">
                 <span className="grow"><button type="button" className="link-btn hint" tabIndex={-1} {...open}>{f.page}</button></span>
                 <FixerSupport by={f.by ?? undefined} support={f.support} />
-                <Button size="sm" variant="ghost" icon="external" {...open}>{t("Open page")}</Button>
+                <Button size="sm" variant="ghost" icon="external" {...open}>{f.site === "GameBanana" ? t("Open on GameBanana") : t("Open page")}</Button>
               </div>
             </li>
           );

@@ -40,7 +40,7 @@ const sub = (f: () => void) => { start(); subs.add(f); return () => { subs.delet
 /** It runs without its mods: a reload brings nothing in, only a new start does (the place under the run button says so). */
 const isBare = (g: GameState) => !!runningOf(g)?.without;
 /** Not in the menu over the game: that window goes away with the game, and nothing would start it again. */
-const restart = (id: GameId): ToastAction | undefined => isMenuWindow() ? undefined : ({ label: t("Restart with mods"), run: async () => { await (await import("../screens/home/PlayButton")).restartWithMods(id); } });
+const restart = (id: GameId, label = t("Restart with mods")): ToastAction | undefined => isMenuWindow() ? undefined : ({ label, run: async () => { await (await import("../screens/home/PlayButton")).restartWithMods(id); } });
 
 /** The running games with changes they haven't loaded, the current game first. */
 export function useReloadWaiting(): GameState[] {
@@ -68,7 +68,7 @@ export async function stillNeeds(id: GameId, many = false, other?: "new" | "file
   if (now.without) return { say: (text) => t("{text}. {game} runs without mods right now", { ...bare(text), game: gameName(g) }), act: now.without === "old" ? undefined : restart(id) };
   // asked now: the word that something waits can come after the change is done
   if (!(await dev.reloadWaiting().catch(() => [] as GameId[])).includes(id)) return null;
-  if (loadsItself(g)) return { say: (text) => t("{text}. Shows when the game starts again", bare(text)) };
+  if (loadsItself(g)) return { say: (text) => t("{text}. Shows when the game starts again", bare(text)), act: restart(id, t("Close it and play")) };
   const key = reloadKeyOf(id);
   const tick: ToastTick | undefined = now.keysBlocked ? undefined : { label: t("Always load"), pref: loadInstallsPref,
     title: t("Loads mods you install into the running game without asking, once all downloads are done. The game comes to the front for it"),
@@ -81,7 +81,8 @@ export async function stillNeeds(id: GameId, many = false, other?: "new" | "file
     return { say: (text) => (many ? t("{text}. Loading them in the game", bare(text)) : t("{text}. Loading it in the game", bare(text))), tick };
   }
   return { tick, say: (text) => (many ? t("{text}. Press {key} in the game to load them", { ...bare(text), key }) : t("{text}. Press {key} in the game to load it", { ...bare(text), key })),
-    act: now.keysBlocked ? undefined : { label: many ? t("Load them now") : t("Load it now"), run: () => reloadInGame(g) } };
+    // (the game runs as administrator: as one gachamod can press the key too)
+    act: now.keysBlocked ? { label: t("Restart as administrator"), run: async () => { (await import("./elevation")).restartAsAdmin(); } } : { label: many ? t("Load them now") : t("Load it now"), run: () => reloadInGame(g) } };
 }
 
 const due = new Map<GameId, number>();

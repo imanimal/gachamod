@@ -2876,6 +2876,21 @@ pub(crate) fn before_remove(db: &Db, game: &str, ids: &[String]) -> Vec<String> 
     showing
 }
 
+/// A shared mod goes in turned on, under the id of a copy that was removed: the place that one kept in its group (`before_remove`) shows
+/// nothing, and the new copy would be off with it. It joins its character like the first time.
+pub(crate) fn forget_place(db: &Db, game: &str, id: &str) {
+    let mut store = load_synced(db, game);
+    let mut left = false;
+    for g in &mut store.groups {
+        let active = g.active;
+        g.slots.retain(|s| { let go = s.mod_id == id && s.slot != active; left |= go; !go });
+    }
+    if !left { return; }
+    store.groups.retain(|g| !g.slots.is_empty());
+    store.waiting.retain(|n| store.groups.iter().any(|g| g.n == *n));
+    if save(db, game, &store).is_ok() { let _ = write_live_ini(db, game, &store); }
+}
+
 /// Of the ones `before_remove` switched off, the ones that are still here after all.
 pub(crate) fn stays(db: &Db, game: &str, ids: Vec<String>) {
     if ids.is_empty() { return; }

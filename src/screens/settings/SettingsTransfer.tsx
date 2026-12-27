@@ -191,8 +191,8 @@ export function UpdateRow() {
   const atClose = auto || !!r?.force;
   const closes = back ? t("gachamod closes, goes back to {version}, and opens again", { version: r.version }) : t("gachamod closes, updates, and opens again");
   const hint = installing ? closes
-    : ready ? (atClose ? t("It installs when you close gachamod, or restart now to get it") : t("Restart gachamod to install it"))
-    : downloading ? (back ? t("It downloads in the background and installs when you close gachamod") : t("New versions download in the background and install when you close gachamod"))
+    : ready ? (atClose ? t("Installs when you close gachamod, or restart now to get it") : t("Restart gachamod to install it"))
+    : downloading ? (back ? t("Downloads in the background and installs when you close gachamod") : t("New versions download in the background and install when you close gachamod"))
     : closes;
   // the same steps gachamod setup shows once gachamod closes, so the update reads as one thing
   const steps: StepItem[] | null = ready || downloading || installing ? [

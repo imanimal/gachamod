@@ -667,6 +667,42 @@ fn mods_put_in_a_new_profile() { in_time(|| {
     }
 }) }
 
+/// Undo and the same file once more: what the sender had on is on, also what has to download, and the player's own profile keeps its name.
+#[test]
+fn a_file_undone_and_opened_again_comes_in_whole() { in_time(|| {
+    let (a, shelf) = pc_a();
+    let story = profiles::list(&a.db(), "zzz").unwrap().into_iter().find(|p| p.active).unwrap();
+    let p = send(a, ExportRequest { profile_id: Some(story.id), ..whole("profile", "links") }, "again");
+    for live in [true, false] {
+        let what = format!("live {live}");
+        let b = Pc::new("b", &["zzz"], live);
+        let was = profiles::list(&b.db(), "zzz").unwrap();
+        let (r, _) = open(&b, shelf, &p, &with_profiles());
+        let (on, profiles_of) = (on_now(&b), |b: &Pc| profiles::list(&b.db(), "zzz").unwrap().into_iter().map(|p| (p.name, p.active)).collect::<Vec<_>>());
+        let with = profiles_of(&b);
+        assert!(on.contains("Coca Cola"), "{what}: {on:?}");
+        undo(&b.db, &r.undo).unwrap();
+        library::scan(&b.db, "zzz").unwrap();
+        assert_eq!((b.mods("zzz").len(), profiles_of(&b)), (0, was.iter().map(|p| (p.name.clone(), p.active)).collect()), "{what}");
+        open(&b, shelf, &p, &with_profiles());
+        assert_eq!((on_now(&b), profiles_of(&b)), (on, with), "{what}, once more");
+    }
+}) }
+
+/// The sender's profile is called "Default" too, as on every PC: Undo gives the player's own back under its name.
+#[test]
+fn undo_leaves_the_default_profile_its_name() { in_time(|| {
+    let (a, b) = (Pc::new("a", &["zzz"], false), Pc::new("b", &["zzz"], false));
+    own(&a, "zzz", "Ellen Joe/Mine", "Mine", "aa000001");
+    a.on("zzz", "Mine", true);
+    let names = |b: &Pc| profiles::list(&b.db(), "zzz").unwrap().into_iter().map(|p| (p.name, p.active)).collect::<Vec<_>>();
+    let was = names(&b);
+    let r = import(&b.db, &send(&a, whole("game", "files"), "default"), &with_profiles(), &|_, _| {}).unwrap();
+    assert_eq!((names(&b), on_now(&b)), (was.clone(), set(["Mine"])), "it took the place of the empty one");
+    undo(&b.db, &r.undo).unwrap();
+    assert_eq!((names(&b), b.mods("zzz").len()), (was, 0));
+}) }
+
 /// A copy the import replaced is back after Undo, on as it was and with the player's own change in it.
 #[test]
 fn undo_brings_a_replaced_copy_back() { in_time(|| {

@@ -448,6 +448,6 @@ fn a_clash_from_another_loader_comes_in_off() {
     let mut got: Vec<(&str, bool)> = list.iter().map(|e| (e.name.as_str(), e.enabled)).collect();
     got.sort();
     assert_eq!(got, [("Coat", false), ("Hat", true), ("Maid", true), ("Old Coat", true), ("Old Maid", false)]);
-    assert!(res.notes.iter().any(|n| n == "1 mod came in off, since one that is on changes the same parts"), "{:?}", res.notes);
+    assert!(res.notes.iter().any(|n| n == "\"Old Maid\" came in off, since \"Maid\" is on and changes the same parts"), "{:?}", res.notes);
     fs::remove_dir_all(&root).unwrap();
 }

@@ -518,7 +518,7 @@ impl Runner {
         // (App.tsx)
         let text = if downloading { format!("Couldn't download {}: {message}", item.name()) } else { format!("Couldn't install {}: {message}", item.name()) };
         let file = now.and_then(|i| i.req.local_path.or(i.archive)).filter(|p| Path::new(p).exists());
-        (self.send)(events::TOAST, serde_json::json!({ "text": text, "bad": true, "failed": { "game": item.req.game, "item": id, "file": file, "page": page_to_open(item, &message) } }));
+        (self.send)(events::TOAST, serde_json::json!({ "text": text, "bad": true, "menu": crate::commands::online::from_menu(id), "failed": { "game": item.req.game, "item": id, "file": file, "page": page_to_open(item, &message) } }));
     }
 
     /// The page's picture and its file extension, None when it doesn't come in time.
@@ -596,20 +596,23 @@ impl Runner {
                 let back = if lacked.is_empty() { None } else { let still = self.missing(&item).await; Some(lacked.iter().filter(|f| !still.contains(f)).count()) };
                 let name = o.installed.first().map(|m| m.name.clone()).filter(|_| o.installed.len() == 1).unwrap_or_else(|| item.name());
                 let character = o.installed.first().and_then(|m| m.character.clone()).or_else(|| item.req.meta.character.clone());
-                let verb = if item.req.meta.replaces.is_some() { "Updated" } else { "Installed" };
+                // one that has none of the mod's parts went in beside it, as a new mod
+                let updated = item.req.meta.replaces.is_some() && !o.beside;
+                let had = had.filter(|_| updated);
+                let verb = if updated { "Updated" } else { "Installed" };
                 let what = if o.bundle && o.installed.len() > 1 { format!("{} mods from {}", o.installed.len(), item.name()) }
                     else if o.installed.len() > 1 { format!("{} variants of {name}", o.installed.len()) } else { name };
                 let character = if o.bundle { None } else { character };
                 let downloaded = format!("Downloaded {what} again");
                 let mut text = match character { Some(c) => format!("{verb} {what} for {c}"), None => format!("{verb} {what}") };
                 // another version of the file, or the same one again, is no update
-                let swapped = !again && (item.req.swap || had.is_some_and(|h| !newer(&h, item.req.meta.source.as_ref())));
+                let swapped = updated && !again && (item.req.swap || had.is_some_and(|h| !newer(&h, item.req.meta.source.as_ref())));
                 if again { text = back.map_or(downloaded.clone(), |n| format!("{downloaded}. {}", files_back(n, lacked.len()))); }
                 else if swapped { text = format!("Now using {}", item.req.file_name); }
                 // the copy it took the place of waits in the trash for Undo (screens/library/afterInstall.ts)
-                let replaced = o.installed.first().filter(|_| swapped).and_then(|m| {
+                let replaced = o.installed.first().filter(|_| updated).and_then(|m| {
                     let old = gacha_core::library::trash_list(&lk(&self.db), &item.req.game).ok()?.into_iter().find(|t| t.mod_id == m.id && t.reason == "replaced")?;
-                    Some(serde_json::json!({ "trash": old.id, "file": item.req.file_name }))
+                    Some(serde_json::json!({ "trash": old.id, "file": item.req.file_name, "how": if again { "again" } else if swapped { "swap" } else { "update" } }))
                 });
                 // nothing new went in (files that replaced a mod's own, or only a library the loader has): the notes say what happened
                 let nothing = o.installed.is_empty() && o.shader_fixes.is_none() && !o.notes.is_empty();
@@ -618,12 +621,12 @@ impl Runner {
                 if !item.skipped.is_empty() { text = format!("{text}. Skipped {}, which had no mod in it", item.skipped.join(", ")); }
                 // the toast opens the mod; a new one (not an update) is turned on by the UI first (library/afterInstall.ts)
                 let open = o.installed.first().or(o.replaced_in.as_ref()).map(|m| serde_json::json!({ "game": item.req.game, "modId": m.id, "page": m.source.as_ref().map(|s| s.mod_id) }));
-                let fresh: Vec<&String> = if item.req.meta.replaces.is_none() { ids.iter().collect() } else { Vec::new() };
+                let fresh: Vec<&String> = if !updated { ids.iter().collect() } else { Vec::new() };
                 // from a .gmod file: a profile says whether it is on, or the player, never the window by itself
                 let as_sent = !item.req.meta.setups.is_empty();
                 // not a mod for the loader: the toast shows the file, or offers what gachamod can do with it (App.tsx)
                 let elsewhere = o.elsewhere.as_ref().map(|_| serde_json::json!({ "item": id, "game": item.req.game, "file": item.archive.as_ref().or(item.req.local_path.as_ref()), "next": o.next }));
-                (self.send)(events::TOAST, serde_json::json!({ "text": text, "bad": elsewhere.is_some() || back == Some(0), "open": open, "installed": fresh, "asSent": as_sent, "menu": crate::commands::online::from_menu(id), "reveal": o.shader_fixes, "elsewhere": elsewhere, "undo": o.undo, "replaced": replaced }));
+                (self.send)(events::TOAST, serde_json::json!({ "text": text, "bad": elsewhere.is_some() || back == Some(0), "open": open, "installed": fresh, "asSent": as_sent, "menu": crate::commands::online::from_menu(id), "reveal": o.shader_fixes, "elsewhere": elsewhere, "undo": o.undo, "replaced": replaced, "here": o.here.then_some(id) }));
             }
             // the file went while it was unpacked: `tick` fetches it again once
             Err(_) if item.req.local_path.is_none() && item.staging.is_none() && item.archive.as_deref().is_some_and(|a| !Path::new(a).exists()) => {
@@ -1046,6 +1049,7 @@ mod tests {
         // the last one is newer, and the player picked it from the page's files
         for (id, name, added, says) in [(5, "coat.zip", 500, "Installed Coat"), (4, "skirtless.zip", 400, "Now using skirtless.zip"), (6, "coat_2.zip", 600, "Updated Coat"), (6, "coat_2.zip", 600, "Downloaded Coat again"), (7, "red.zip", 700, "Now using red.zip")] {
             lk(&sent).clear();
+            if says == "Updated Coat" { gacha_core::library::set_enabled(&lk(&r.db), "ss", had.as_slice(), true).unwrap(); }
             let f = downloaded(&r.data, id, name, files);
             let source = ModSource { site: "gamebanana".into(), mod_id: 7, file_id: Some(id), remote_updated: Some(added), ..Default::default() };
             let meta = install::InstallMeta { name: Some("Coat".into()), source: Some(source), replaces: had.clone(), ..Default::default() };
@@ -1056,7 +1060,19 @@ mod tests {
             let sent = lk(&sent);
             let message = &sent.iter().find(|(e, _)| e == events::TOAST).unwrap().1;
             assert_eq!(message["text"], says);
-            assert_eq!(message["replaced"].is_object(), says.starts_with("Now using"), "{says}");
+            let how = [("Now using", "swap"), ("Updated", "update"), ("Downloaded", "again")].iter().find(|(s, _)| says.starts_with(s)).map(|h| h.1);
+            assert_eq!(message["replaced"]["how"].as_str(), how, "{says}");
+            // Undo of an update: the version from before is back and on, as it was
+            if says == "Updated Coat" {
+                let d = lk(&r.db);
+                let now = || { let m = gacha_core::library::get(&d, "ss", had.as_ref().unwrap()).unwrap(); (m.source.unwrap().file_id, m.enabled) };
+                assert_eq!(now(), (Some(6), true));
+                gacha_core::library::trash_restore(&d, message["replaced"]["trash"].as_i64().unwrap()).unwrap();
+                assert_eq!(now(), (Some(4), true));
+                let other = gacha_core::library::trash_list(&d, "ss").unwrap().into_iter().find(|t| t.reason == "replaced").unwrap();
+                gacha_core::library::trash_restore(&d, other.id).unwrap();
+                assert_eq!(now(), (Some(6), true));
+            }
             if id != 7 { continue; }
             // Undo gives the copy it took the place of back, and that one can come back too
             let d = lk(&r.db);
@@ -1068,6 +1084,31 @@ mod tests {
             gacha_core::library::trash_restore(&d, other.id).unwrap();
             assert_eq!(file(), Some(7));
         }
+    }
+
+    /// An add-on sent as an update: the message says what went in and that the mod stays, and the window turns the new one on.
+    #[test]
+    fn an_add_on_sent_as_an_update_is_a_new_mod() {
+        let t = tempfile::tempdir().unwrap();
+        let (r, sent) = runner(t.path());
+        let coat: &[(&str, &str)] = &[("Coat/coat.ini", "[TextureOverrideCoat]\nhash = 0011aabb\nib = ResourceCoat\n[ResourceCoat]\nfilename = Coat.ib\n"), ("Coat/Coat.ib", "x")];
+        let icons: &[(&str, &str)] = &[("Icons/icons.ini", "[TextureOverrideIcon]\nhash = 24d78191\nthis = ResourceIcon\n[ResourceIcon]\nfilename = icon.dds\n"), ("Icons/icon.dds", "x")];
+        let mut had: Option<String> = None;
+        for (id, name, files, says) in [(5, "coat.zip", coat, "Installed Coat"), (6, "icons.zip", icons, "Installed Coat. Coat stays as it was, because this file has none of the mod's parts")] {
+            lk(&sent).clear();
+            let f = downloaded(&r.data, id, name, files);
+            let source = ModSource { site: "gamebanana".into(), mod_id: 7, file_id: Some(id), remote_updated: Some(id as i64 * 100), ..Default::default() };
+            let meta = install::InstallMeta { name: Some("Coat".into()), source: Some(source), replaces: had.clone(), ..Default::default() };
+            let row = lk(&r.queue).add(QueueRequest { game: "ss".into(), gb_mod_id: 7, file_id: id, file_name: f.file_name, md5: f.md5, meta, ..Default::default() }).id;
+            turn(&r, |q| q.get(row).unwrap().state.finished());
+            let ItemState::Done { mod_ids } = lk(&r.queue).get(row).unwrap().state.clone() else { panic!("{name}") };
+            said(&sent);
+            let message = lk(&sent).iter().find(|(e, _)| e == events::TOAST).unwrap().1.clone();
+            assert_eq!((message["text"].as_str().unwrap(), message["replaced"].is_null(), message["installed"].as_array().unwrap().len()), (says, true, 1));
+            assert_ne!(Some(&mod_ids[0]), had.as_ref());
+            had = mod_ids.first().cloned();
+        }
+        assert_eq!(gacha_core::library::list(&lk(&r.db), "ss").unwrap().len(), 2);
     }
 
     /// "Download again" says whether the files that were gone are back, never only which file is in use.

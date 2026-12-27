@@ -29,7 +29,7 @@ vi.mock("../../lib/fixes", () => ({
   recordFixes: (_: string, label: string, __: unknown, changed: Array<{ backup: { id: string } }>) => { const e = { label, undo: async () => { fake.log.push(`undo ${changed.map((c) => c.backup.id)}`); }, redo: async () => {} }; fake.steps.push(e); return e; },
   noteFix: (_: string, modId: string, f: { key: string; possible: boolean; of?: number }) => { fake.noted.push({ modId, key: f.key, possible: f.possible, of: f.of }); },
   healthNow: () => new Map(), fixWarningsPref: { get: () => true },
-  reloadHealth: async () => {}, skippedLine: () => "", VIEW_MADE: { label: "View history", run: () => {} },
+  reloadHealth: async () => {}, skippedLine: () => "", viewMade: () => ({ label: "View history", run: () => {} }),
   stillBroken: (names: string[], n: number) => (names.length === n && n ? `Still broken: ${names.join(", ")}` : `${n} still broken`),
 }));
 vi.mock("../../lib/holds", () => ({ holdsNow: () => ({}), holdMods: async (_: string, mods: Array<{ id: string }>, kind: string) => { fake.log.push(`hold ${mods.map((m) => m.id)} ${kind}`); return { undo: async () => { fake.log.push("unhold"); }, redo: async () => {} }; }, releaseMods: async () => null }));

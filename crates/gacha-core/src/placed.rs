@@ -527,7 +527,7 @@ pub fn take_in(db: &Shared, data_dir: &Path, game: &str, path: &str) -> Result<M
         .ok_or_else(|| Error::Invalid("That isn't there anymore".into()))?;
     if crate::launch::running(game) { return Err(Error::Invalid("Close the game first, then add it".into())); }
     let from = PathBuf::from(&found.path);
-    let meta = crate::install::InstallMeta { name: Some(if from.is_dir() { name_of(&from) } else { from.file_stem().unwrap_or_default().to_string_lossy().into_owned() }), ..Default::default() };
+    let meta = crate::install::InstallMeta { name: Some(if from.is_dir() { name_of(&from) } else { from.file_stem().unwrap_or_default().to_string_lossy().into_owned() }), again: true, ..Default::default() };
     let staging = crate::install::stage_any(data_dir, &from)?;
     let o = crate::install::place_all(db, data_dir, game, &staging, &meta)?;
     let new = o.installed.into_iter().next().ok_or_else(|| Error::Invalid(o.elsewhere.unwrap_or_else(|| "gachamod can't tell what is in it".into())))?;

@@ -74,7 +74,7 @@
   has3d: "3Dプレビュー",
   hasUndo: "Ctrl+Zでほぼ何でも元に戻せる",
   hasSpace: "重複と使っていないMODを見つける",
-  hasShare: "ライブラリを1ファイルにして友達へ",
+  hasShare: "MODを1つのファイルで共有。ほかのマネージャー用のZIPにも",
   inBroken: "MODが壊れたら",
   hasFind: "アプデで壊れたMODがわかる",
   hasFix: "直せるものは直して、バックアップも残す",

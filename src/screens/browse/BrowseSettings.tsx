@@ -19,7 +19,7 @@ export function BrowseSection() {
         </SetRow>
         {canTranslate() && (
           <SetRow id="set-translate" label={t("Translate mod pages")}
-            tip={t("Descriptions, toggles, files, comments, and names in another language, in yours. It happens on this PC, so nothing is sent anywhere. A language downloads once")}>
+            tip={t("Descriptions, toggles, files, comments, and names in another language, in yours. The translating happens on this PC, so nothing is sent anywhere. A language downloads once")}>
             <Toggle checked={translate} onChange={(v) => void translatePref.set(v, v ? t("Mod pages are translated") : t("Mod pages stay in the author's language"))} />
           </SetRow>
         )}

@@ -402,7 +402,7 @@ export function cliProblem(r: CliReply, name: string, tool: AppTool): { text: st
       };
     case "limit": {
       const at = r.resetsAt ? new Date(r.resetsAt * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : null;
-      return { text: at ? t("{name} hit the usage limit. It resets at {time}.", { name, time: at }) : t("{name} hit the usage limit.", { name }), hint: t("Pick another chatbot above to keep going.") };
+      return { text: at ? t("{name} hit the usage limit, which resets at {time}.", { name, time: at }) : t("{name} hit the usage limit.", { name }), hint: t("Pick another chatbot above to keep going.") };
     }
     case "key": {
       if (keyUnreadable(r, tool)) return { text: t("The saved key can't be read on this PC."), hint: t("Remove it and paste it again.") };

@@ -129,7 +129,7 @@ registerMenu("game", ({ id }) => {
     shownCount > 1 && { label: t("Only show {game}", { game: gameShort(g) }), icon: "focus", more: true, checked: onlyGame()?.id === id,
       title: t("One-game mode: the sidebar and menus offer only this game. The others stay set up and search still finds them"),
       onClick: () => focusGame(onlyGame()?.id === id ? null : id, true) },
-    { label: t("Hide game"), icon: "hide", more: true, disabled: shownCount <= 1, title: shownCount <= 1 ? t("It's the only game shown") : t("Mods and settings stay. The list of games has it to add again"), onClick: () => void hideGame(id) },
+    { label: t("Hide game"), icon: "hide", more: true, disabled: shownCount <= 1, title: shownCount <= 1 ? t("This is the only game shown") : t("Mods and settings stay. The list of games has it to add again"), onClick: () => void hideGame(id) },
   ];
   return items;
 });

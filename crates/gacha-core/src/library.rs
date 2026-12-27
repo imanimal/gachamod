@@ -86,7 +86,7 @@ mod parts;
 pub use parts::{merge, parts, parts_in, set_part, ModPart};
 pub(crate) use parts::{drawn_by, same_look};
 mod bodies;
-pub(crate) use bodies::{a_skin, another_form, for_outfit, forget as forget_bodies};
+pub(crate) use bodies::{a_skin, another_form, for_outfit, forget as forget_bodies, never_together};
 mod splits;
 pub use splits::{leave_splits, put_together, splits, take_apart, Split, SplitBack, SplitPart, SplitsDone};
 pub(crate) use splits::states_of;
@@ -827,7 +827,7 @@ fn compute_conflicts(entries: &mut [ModEntry], hashes: &[Vec<String>], live: &Ha
             for &b in v {
                 // two live mods of one character never show together
                 let same_group = live.get(&entries[a].id).is_some_and(|g| live.get(&entries[b].id) == Some(g));
-                if a != b && !same_group && !ignored.contains(&ini::pair_key(&entries[a].id, &entries[b].id)) { others[a].insert(b); }
+                if a != b && !same_group && !others[a].contains(&b) && !ignored.contains(&ini::pair_key(&entries[a].id, &entries[b].id)) && !never_together(&entries[a], &entries[b]) { others[a].insert(b); }
             }
         }
     }
@@ -2299,6 +2299,12 @@ pub fn infer_character(db: &Db, game: &str, hints: &[&str]) -> Option<String> {
     let names = character_names(db, game).ok()?;
     let found = Matcher::new(game, &names).best(hints)?;
     names.iter().any(|n| n.trim() == found).then_some(found)
+}
+
+/// This mod has no newer version online after all.
+pub(crate) fn no_update(db: &Db, game: &str, id: &str) -> Result<()> {
+    let left: Vec<String> = list(db, game)?.into_iter().filter(|m| m.update_available && m.id != id).map(|m| m.id).collect();
+    mark_updates(db, game, &left)
 }
 
 /// Set which mods have a newer version online (the UI's update check). Others are cleared.

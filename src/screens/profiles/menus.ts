@@ -34,7 +34,7 @@ registerMenu("profile", ({ game, id }: { game: GameId; id: number }): MenuEntry[
       : { label: t("Hide"), icon: "hide", disabled: p.active, title: p.active ? t("This profile is on now. Switch to another one first") : t("Takes it off the sidebar, Home, and the menu over the game. The Profiles page keeps it"),
         onClick: () => void setHidden(game, [p], true) },
     { label: t("Replace with the mods on now"), icon: "pin", disabled: p.active,
-      title: p.active ? t("It's on now, so it follows your changes already") : t("Replaces {name}'s mods with the ones on now", { name: p.name }), onClick: () => void saveInto(game, p) },
+      title: p.active ? t("This profile is on now, so it follows your changes already") : t("Replaces {name}'s mods with the ones on now", { name: p.name }), onClick: () => void saveInto(game, p) },
     ...rare(
       { label: t("Change icon and colour"), icon: "palette", onClick: () => requestEdit(p.id, "icon") },
       { label: t("Restore an earlier version"), icon: "history", title: t("Puts back the mods it had before a change. The last 20 versions are kept"), onClick: () => openVersions(p.id) },

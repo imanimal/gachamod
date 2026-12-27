@@ -58,7 +58,10 @@ export function ProfileMods({ game, p, only, everyone, mods, chars, inUse, way, 
 }) {
   const [inIt, setInIt] = useState<ReadonlySet<string> | null>(null);
   const now = useRef(inIt);
-  const put = (next: ReadonlySet<string> | null) => { now.current = next; setInIt(next); };
+  const put = (next: ReadonlySet<string> | null) => { now.current = next; setInIt(next); if (next) setFailed(null); };
+  /** Why the list couldn't be read, while there is none to show. */
+  const [failed, setFailed] = useState<string | null>(null);
+  const [asks, setAsks] = useState(0);
   /** The presses on their way, one after the other. The list is read again once none is. */
   const jobs = useRef({ open: 0, last: Promise.resolve(), reads: 0 });
   useEffect(() => {
@@ -67,12 +70,12 @@ export function ProfileMods({ game, p, only, everyone, mods, chars, inUse, way, 
     let live = true;
     const read = () => {
       const n = ++jobs.current.reads, counts = () => live && !jobs.current.open && n === jobs.current.reads;
-      profiles.members(p.id).then((ids) => { if (counts()) put(new Set(ids)); }, (e) => { if (counts()) onSay(errorText(e), true); });
+      profiles.members(p.id).then((ids) => { if (counts()) put(new Set(ids)); }, (e) => { if (!counts()) return; if (now.current) onSay(errorText(e), true); else setFailed(errorText(e)); });
     };
     read();
     const off = onProfilesChanged(game, read);
     return () => { live = false; off(); };
-  }, [game, p.id, p.active]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [game, p.id, p.active, asks]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [q, setQ] = useState("");
   const [sel, setSel] = useState<string | null>(null);
@@ -154,7 +157,14 @@ export function ProfileMods({ game, p, only, everyone, mods, chars, inUse, way, 
         <IconButton icon="copy" label={t("Duplicate")} title={t("Make a copy of this profile")} onClick={onDuplicate} />
         <IconButton icon="trash" label={t("Delete")} disabled={only} title={only ? t("The only profile can't be deleted") : t("Delete this profile. Your mods stay installed. Undo brings it back")} onClick={onDelete} />
       </div>
-      {!ready ? <div className="ov-wait"><Waiting what={t("Reading the mods in {name}", { name: p.name })} /></div> : (
+      {!ready && failed ? (
+        <div className="ov-page ov-scroll">
+          <div className="ov-empty bad">
+            <p>{failed}</p>
+            <Button size="sm" icon="refresh" onClick={() => { setFailed(null); setAsks((n) => n + 1); }}>{t("Try again")}</Button>
+          </div>
+        </div>
+      ) : !ready ? <div className="ov-wait"><Waiting what={t("Reading the mods in {name}", { name: p.name })} /></div> : (
         <div className="ov-body">
           <div className="ov-side">
             <SearchField className="ov-find" value={q} onChange={setQ} title={t("Find a character or mod")}

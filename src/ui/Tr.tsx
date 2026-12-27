@@ -23,7 +23,7 @@ export function TranslatedLine({ from, both, original, setOriginal }: { from: st
   if (!from || !canTranslate()) return null;
   const language = languageName(from), asks = !on || (from === "en" && !english);
   const turnOn = () => { if (!on) void translatePref.set(true); if (from === "en") void translateEnglishPref.set(true); setOriginal(false); };
-  if (asks) return <Line text={t("In {language}", { language })} label={t("Translate")} tip={t("Translates pages like this from now on. It happens on this PC")} run={turnOn} />;
+  if (asks) return <Line text={t("In {language}", { language })} label={t("Translate")} tip={t("Translates pages like this from now on, all on this PC")} run={turnOn} />;
   if (original) return <Line text={both ? t("Also in {language}", { language }) : t("In {language}", { language })} label={state?.at === "ready" ? t("Show translation") : t("Translate")} run={() => setOriginal(false)} />;
   if (state?.at === "none") return <p className="gb-tr hint">{t("In {language}, which gachamod can't translate yet", { language })}</p>;
   if (state?.at === "failed") return <Line text={t("In {language}. Couldn't load the translation", { language })} label={t("Try again")} run={state.again} />;

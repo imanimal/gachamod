@@ -21,7 +21,7 @@ use crate::library::Own;
 use crate::model::{ModEntry, ModSource, Sidecar, DISABLED_PREFIX};
 pub use addon::{loose_fixes, move_in, LooseFix, MovedIn};
 pub(crate) use parts::keep_part_states;
-use parts::{bundle_groups, combine, folders_of, group_versions, plural_parts, BundleGroup};
+use parts::{bundle_groups, combine, dir_of, folders_of, group_versions, plural_parts, BundleGroup};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -54,6 +54,9 @@ pub struct InstallMeta {
     /// The page says to put the files into another mod's folder.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub into_other: bool,
+    /// The player was told that these files are in Mods already, and wants them once more.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
     /// Passwords the page gives for its archives.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub passwords: Vec<String>,
@@ -158,6 +161,9 @@ pub struct InstallOutcome {
     /// The choice is which installed mod the files go into, or none (a mod of its own).
     #[serde(default)]
     pub home: bool,
+    /// It was sent as an update and is none (`update::only_a_part`), so it went in beside that mod.
+    #[serde(default)]
+    pub beside: bool,
     pub notes: Vec<String>,
     /// The file was a bundle of separate mods, each installed on its own (not variants of one mod).
     #[serde(default)]
@@ -174,6 +180,9 @@ pub struct InstallOutcome {
     /// The file only had textures or model files for a mod you have, and they replaced that mod's files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaced_in: Option<ModEntry>,
+    /// Nothing went in: `replaced_in` is a mod with the same files.
+    #[serde(default)]
+    pub here: bool,
     /// The backup that takes the files out of that mod again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo: Option<String>,
@@ -1007,8 +1016,14 @@ fn say_needed(db: &crate::db::Shared, game: &str, meta: &InstallMeta, o: &mut In
 fn place_paks(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Path, meta: &InstallMeta, choose: &[String], every: bool) -> Result<InstallOutcome> {
     kind::drop_mac_files(staging);
     if let Some(o) = outside::place_settings(db, data_dir, game, staging, meta, choose)? { return Ok(o); }
-    let about = crate::paks::tidy(staging);
-    let shaped = crate::paks::code::shape(staging, meta.name.as_deref().or(about.name.as_deref()).unwrap_or_default())?;
+    // the mods of a pack in folders stay apart: a program in one of them would make one mod of everything
+    let pack = if meta.source.is_none() { crate::pack::folders::mods_in(staging) } else { Vec::new() };
+    let about = if pack.is_empty() { crate::paks::tidy(staging) } else { pack.iter().for_each(|d| { crate::paks::tidy(d); }); Default::default() };
+    let shaped = if pack.is_empty() { crate::paks::code::shape(staging, meta.name.as_deref().or(about.name.as_deref()).unwrap_or_default())? } else {
+        let mut all = crate::paks::code::Shaped::default();
+        for d in &pack { all.notes.extend(crate::paks::code::shape(d, &name_of(d))?.notes); }
+        all
+    };
     let name = |g: &str| crate::games::def(g).map_or("the game", |g| g.name);
     if shaped.left.is_some() || !has_mod(game, staging) {
         if let Some(e) = read_nested(staging).shut() { return Err(e); }
@@ -1420,7 +1435,7 @@ fn place_bundle(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &P
     for (k, g) in groups.into_iter().enumerate() {
         let k = k as u32;
         progress(true, |p| { p.step = format!("Installing {} ({} of {n})", g.name, k + 1); p.placed = k; p.done = k; });
-        let m = InstallMeta { name: Some(g.name.clone()), character: g.character, nsfw: meta.nsfw, source: meta.source.clone(), ..Default::default() };
+        let m = InstallMeta { name: Some(g.name.clone()), character: g.character, nsfw: meta.nsfw, source: g.source.or_else(|| meta.source.clone()), ..Default::default() };
         match place_inner(db, data_dir, game, staging, &m, &g.keys, false) {
             Ok(o) => { out.installed.extend(o.installed); out.notes.extend(o.notes); progress(true, |p| { p.placed = k + 1; p.done = k + 1; }); }
             Err(e) => {
@@ -1454,6 +1469,15 @@ fn same_parts(d: &crate::db::Db, game: &str, id: &str, all: &[Candidate]) -> Opt
 }
 
 fn place_inner(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Path, meta: &InstallMeta, choose: &[String], every: bool) -> Result<InstallOutcome> {
+    if let Some(old) = meta.replaces.as_deref().and_then(|id| crate::library::get(&*lock(db).ok()?, game, id).ok()).filter(|o| update::only_a_part(o, staging, meta)) {
+        let mut o = place_inner(db, data_dir, game, staging, &InstallMeta { replaces: None, ..meta.clone() }, choose, every)?;
+        if !o.installed.is_empty() {
+            o.beside = true;
+            o.notes.insert(0, format!("{} stays as it was, because this file has none of the mod's parts", old.name));
+            crate::library::no_update(&*lock(db)?, game, &old.id)?;
+        }
+        return Ok(o);
+    }
     update::forget_marks(staging);
     let all = find_roots(staging)?;
     // a folder that only holds a copy of a library the loader ships (ORFix beside the mod) isn't installed
@@ -1477,14 +1501,21 @@ fn place_inner(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Pa
     if all.is_empty() {
         return Err(nested.shut().unwrap_or_else(|| Error::Invalid("Nothing inside goes in the Mods folder (it has no .ini file). The mod's download page says where the files go".into())));
     }
+    // a file from this PC once more
+    if let (None, false, true, true, [one]) = (&meta.source, meta.again, choose.is_empty(), meta.replaces.is_none() && meta.setups.is_empty(), all.as_slice()) {
+        let d = lock(db)?;
+        if let Some(m) = same_files(&d, game, &dir_of(staging, &one.key), meta.name.as_deref().unwrap_or_default())? {
+            return Ok(InstallOutcome { notes: vec![format!("{} is in Mods already, with the same files", m.name)], replaced_in: Some(m), here: true, ..Default::default() });
+        }
+    }
     // an update keeps the parts already installed, without asking, while the archive still has them
     let kept = match meta.replaces.as_deref() {
         Some(id) if choose.is_empty() && meta.setups.is_empty() && all.len() > 1 => { let d = lock(db)?; same_parts(&d, game, id, &all) }
         _ => None,
     };
     let choose = kept.as_deref().unwrap_or(choose);
-    // a bundle of separate mods installs each on its own, without asking
-    if choose.is_empty() && meta.setups.is_empty() && meta.replaces.is_none() && all.len() > 1 {
+    // a bundle of separate mods installs each on its own, without asking. One mod can come from a pack too, whose text says more of it
+    if choose.is_empty() && meta.setups.is_empty() && meta.replaces.is_none() && (all.len() > 1 || meta.source.is_none()) {
         let groups = { let d = lock(db)?; bundle_groups(&d, game, staging, &all, &nested, meta) };
         if let Some(groups) = groups {
             let mut o = place_bundle(db, data_dir, game, staging, meta, groups)?;
@@ -1700,7 +1731,9 @@ fn place_inner(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Pa
             // on only when the profile in use lists it, also one picked while it downloaded: somebody else's mod never
             // changes what is on by itself
             (None, Some(s)) => {
-                let on = s.profile.is_none() && crate::profiles::wants(&*lock(db)?, game, &s.sidecar.id)?;
+                let d = lock(db)?;
+                let on = s.profile.is_none() && crate::profiles::wants(&d, game, &s.sidecar.id)?;
+                if on && crate::library::get(&d, game, &s.sidecar.id).is_err() { crate::live::forget_place(&d, game, &s.sidecar.id); }
                 shared_target(&mods_dir, &group, &name, s, &src, on)
             }
             // a new mod comes in off. With "Turn on new mods" (the default) the UI turns it on right after, with the
@@ -1735,6 +1768,26 @@ fn place_inner(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Pa
     for b in &nested.broken { notes.push(format!("Couldn't open {b}, so it was left out")); }
     if !fixes.is_empty() { notes.push(format!("This update took out {}, which had gone into the mod. Install it again if you still want it", crate::ini::oxford(&fixes, 3))); }
     Ok(InstallOutcome { installed, needs_choice: None, notes, ..Default::default() })
+}
+
+/// The mod of this name that has exactly the files in `dir`, each as its author made it: what gachamod wrote into the inis since doesn't
+/// count, nor which of them are off.
+fn same_files(d: &crate::db::Db, game: &str, dir: &Path, name: &str) -> Result<Option<ModEntry>> {
+    let files = |root: &Path| -> std::collections::BTreeMap<String, PathBuf> {
+        all_files(root).into_iter().filter(|f| !is_side_file(root, f))
+            .map(|f| (rel_key(root, &f).split('/').map(crate::library::display_folder).collect::<Vec<_>>().join("/").to_lowercase(), f)).collect()
+    };
+    let new = files(dir);
+    let same = |m: &ModEntry| {
+        let root = Path::new(&m.path);
+        let old = files(root);
+        !new.is_empty() && old.len() == new.len() && new.iter().all(|(rel, f)| old.get(rel).is_some_and(|o| {
+            if !is_mod_ini(f) { return f.metadata().ok().zip(o.metadata().ok()).is_some_and(|(a, b)| a.len() == b.len()); }
+            let (Ok(a), Ok(b)) = (fs::read(f), fs::read(o)) else { return false };
+            a == b || crate::originals::author(d, game, &m.id, &rel_key(root, o), &b).is_some_and(|b| a == b)
+        }))
+    };
+    Ok(crate::library::list(d, game)?.into_iter().find(|m| m.source.is_none() && m.name.eq_ignore_ascii_case(name.trim()) && same(m)))
 }
 
 fn turned_off(n: usize, name: &str) -> String { format!("Turned off {} of {name} that change the same things as another part. Switch parts in the mod's details", plural_parts(n)) }
@@ -2049,6 +2102,33 @@ mod tests {
         assert!(seen.iter().any(|p| p.step == "Unpacking Ellen Bunny.zip (1 of 2)"));
         let last = seen.last().unwrap();
         assert_eq!((last.mods.len(), last.placed), (2, 2));
+    }
+
+    #[test]
+    fn the_same_file_once_more_says_the_mod_is_here() {
+        let t = Tmp::new("twice");
+        let (mods, data) = (t.0.join("Mods"), t.0.join("data"));
+        let db = test_db(&mods);
+        let ini = b"[TextureOverrideCoat]\nhash = 0011aabb\nib = ResourceCoat\n[ResourceCoat]\nfilename = Coat.ib\n[KeySwap]\nkey = VK_F6\ntype = cycle\n$coat = 0,1\n".to_vec();
+        let (z, z2) = (t.0.join("Coat.zip"), t.0.join("new/Coat.zip"));
+        zip_of(&z, &[("Coat/coat.ini", ini.clone()), ("Coat/Coat.ib", b"xyz".to_vec()), ("readme.txt", b"hello".to_vec())]);
+        fs::create_dir_all(z2.parent().unwrap()).unwrap();
+        zip_of(&z2, &[("Coat/coat.ini", ini.clone()), ("Coat/Coat.ib", b"another".to_vec())]);
+        let put = |z: &Path| install_local(&db, &data, "zzz", &[z.to_path_buf()], &[]).unwrap();
+        let first = put(&z).installed.remove(0);
+        // also with a key the player changed, and turned on
+        let target: crate::keys::KeyTarget = serde_json::from_value(serde_json::json!({ "ini": "coat.ini", "section": "KeySwap", "field": "key", "index": 0 })).unwrap();
+        crate::keys::rebind(&db.lock().unwrap(), "zzz", &first.id, &target, "VK_F8").unwrap();
+        crate::library::set_enabled(&db.lock().unwrap(), "zzz", &[first.id.clone()], true).unwrap();
+        let meta = InstallMeta { name: Some("Coat".into()), ..Default::default() };
+        let o = place(&db, &data, "zzz", &stage_any(&data, &z).unwrap(), &meta, &[]).unwrap();
+        assert!(o.here && o.installed.is_empty() && o.replaced_in.as_ref().is_some_and(|m| m.id == first.id), "{o:?}");
+        assert_eq!(o.notes, ["Coat is in Mods already, with the same files"]);
+        // when the player says so, or when the author changed something, it goes in
+        let again = InstallMeta { again: true, ..meta.clone() };
+        assert_eq!(place(&db, &data, "zzz", &stage_any(&data, &z).unwrap(), &again, &[]).unwrap().installed.len(), 1);
+        assert_eq!(put(&z2).installed.len(), 1);
+        assert_eq!(crate::library::list(&db.lock().unwrap(), "zzz").unwrap().len(), 3);
     }
 
     #[test]
@@ -2682,7 +2762,7 @@ hash = {hash}
         let t = Tmp::new("libcopy");
         let data = t.0.join("data");
         let (db, mods) = loader_db(&t.0);
-        let meta = InstallMeta { name: Some("Winter Furina".into()), ..Default::default() };
+        let meta = InstallMeta { name: Some("Winter Furina".into()), again: true, ..Default::default() };
 
         // a copy in BufferValues (a shared folder, not a mod) is left out, the mod goes in
         let staging = new_staging(&data).unwrap();

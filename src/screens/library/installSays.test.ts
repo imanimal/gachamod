@@ -7,7 +7,7 @@ vi.mock("./afterInstall", () => ({
   sayNowUsing: async () => { at.done.push(["using"]); },
   installAction: () => undefined,
 }));
-vi.mock("../downloads/nextStep", () => ({ putBack: () => ({ label: "Undo", run: () => {} }), withUndo: (s: string) => s }));
+vi.mock("../downloads/nextStep", () => ({ putBack: () => ({ label: "Undo", run: () => {} }), withUndo: (s: string) => s, installAgain: () => ({ label: "Install it again", run: () => {} }) }));
 vi.mock("../../lib/i18n", () => ({ t: (s: string) => s, tb: (s: string) => s }));
 vi.mock("../../lib/toastGo", () => ({ viewMod: () => ({ label: "View mod", run: () => {} }) }));
 vi.mock("../../lib/reload", () => ({ stillNeeds: async () => (at.needs ? { say: (s: string) => `${s}. Loading it in the game`, act: { label: "Load it now" }, tick: { label: "Always load" } } : null) }));
@@ -33,6 +33,12 @@ describe("a message about a mod that went in", () => {
     expect(sayInstall({ text: "Added to Coat", open, undo: "b1" })).toBe(true);
     await after();
     expect(at.said).toEqual([["Added to Coat", "Undo", "View mod", undefined]]);
+  });
+  it("shows the mod that has the same files, and installs them again when asked", async () => {
+    at.needs = true;
+    expect(sayInstall({ text: "Coat is in Mods already, with the same files", open, installed: [], here: 4 })).toBe(true);
+    await after();
+    expect([at.done, at.said]).toEqual([[], [["Coat is in Mods already, with the same files", "View mod", "Install it again", undefined]]]);
   });
   it("leaves the rest to the window", () => {
     expect(sayInstall({ text: "Couldn't install Coat", bad: true })).toBe(false);

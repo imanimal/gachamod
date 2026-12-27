@@ -1,0 +1,8 @@
+{
+  "name": "Silverium",
+  "about": "Silverium takes every folder in its library as one mod, so there are no character folders. github.com/Three2001/Silverium---open-source 2da87d7: modManager.ts scanDisk.",
+  "flat": true,
+  "games": [
+    "sp"
+  ]
+}

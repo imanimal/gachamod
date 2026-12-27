@@ -545,9 +545,12 @@ UI:
   several; the bar that shows with a selection puts them back, downloads them again or deletes them, with one confirm
   for the ones with files and one Undo toast for the records.
 - Update check: on open (and every 30 min while open) call `checkUpdates(mods)` from lib/gamebanana.ts (ONLINE
-  provides it; until then it returns []), then `library.markUpdates`. An Update badge's button queues the best file
-  (`bestFile`, below) with `meta.replaces` set (ONLINE's `queueModFile` helper in lib/gamebanana.ts, see ONLINE). A
-  Blender or other source file added later is not an update.
+  provides it; until then it returns []), then `library.markUpdates`. An update is a newer file that takes the place of the
+  installed one (`updateOf` in lib/gamebanana.ts, the one rule for the check, every Update button, Update all, a link and the
+  command line, which queue its file with `meta.replaces` set). While the installed file is the one the main button takes there
+  is none, and never one that is only a part (icons, a weapon, an .ini, a fix), a Blender file, or a file that another mod here has.
+  The core has the last word (`install/update.rs` `only_a_part`): a download that shares no mesh and no model file with the mod goes in
+  beside it, and the message says the mod stayed. Undo of an update puts the version from before back from the trash.
 - Updates (`screens/library/Updates.tsx`, `tab` "updates"; the search finds it as "Mod updates", Mods › Updates):
   every mod with an update, one row each: a box (all start selected), picture (blurred like the cards), name,
   character, the version and file date you have against the newer file's date (`newerFile` in lib/gamebanana.ts,
@@ -920,6 +923,16 @@ an empty `dir` is only a link, and then its parts (on or off) and a small copy o
   makes room for a whole library's. Cancel (pack_stop) leaves no file, or the mods that are in, whole. Emit progress by
   bytes. A plain
   .zip/.7z of mods is not a .gmod; that goes through ONLINE's install_local.
+`pack/folders.rs`: a pack for anybody (ExportRequest.files "zip" or "folder", `to`: the manager, empty for any). One game's picked mods in
+`<character folder>/<mod>/files`, named by data/folders/<manager>.json, without a manager after gachamod's own characters (nobody's in
+`Other`). pack_folders (plan_folders) lists the folders before: `sure` is false when the manager's list has nobody like it, and the
+folder keeps gachamod's name. Two of one name for one character: " (2)". Files: mod_files without what is gachamod's, the author's
+picture back where the player put another, inis through live::plain. `<title> (mods and authors).txt` at the top names each mod, its
+character, author and page. `left`: mods that stay out ("goes", see placed.rs; "code" for a manager that shows only `.pak` mods). A file
+or folder that is there is never written over (" (2)"), a folder isn't made inside a game's Mods, and Cancel leaves nothing.
+Back: install::parts asks `folders::apart` for every file of this PC. With the text each listed folder is one mod with its name,
+character and page. Without it, folders by character count when one character has several mods beside another's, or when a manager's own
+folder or files are there; every folder below a character's is a mod, and folders with inis inside that one are its parts.
 `imm.rs`: detect IMM's config folder (%LOCALAPPDATA%\Integrated Mod Manager (IMM)), map its game codes (WW, ZZ, GI,
 SR, EF) to ours, count mods in IMM's two managed folders inside each game's Mods; takeover moves them to
 `Mods/<Category>/<mod>` (the first path part of IMM's `data` key; it becomes the sidecar's character only when it
@@ -1170,6 +1183,7 @@ UI:
   set up listed and left out, existing-mod handling Segmented: Skip / Replace / Keep both, "Use its profile" or "Add
   its N profiles" toggle, progress bar from packs.onProgress, result toast with "Show downloads" when it queued
   any, else Undo where possible); `export-mods` / `export-profile` / `export-pack` -> PackExport dialog ("Share ...":
+  "Share as" .gmod file, ZIP or Folder (the last two for one game: PackFolders.tsx with "Made for" and the folders),
   packs.plan, title (follows the choices until typed in), "Which mods" Segmented All / On / Off when the mods are a
   mix (not for a profile; `only` in the request), "Include profiles" toggle for a library (`skipProfiles`), what goes
   in the file as a Segmented (Links only / Links + mods without one / Every mod's files) with a size estimate,
@@ -2047,7 +2061,7 @@ Files: `screens/settings/*` (not AccountSection.tsx), `screens/tools/*` (the fix
   panels ("account", "creators") still route, to the page that holds them.
 - Simple and advanced: a page shows what most people change, and the rest sits under one closed "Advanced settings"
   row at its end (`More` in `Paged.tsx`, a full-width outlined row with a chevron; its tip names the panels in it).
-  Opening it shows those panels in place; each page remembers it (localStorage "gm.settings.open", `more.<page>`).
+  Opening it shows those panels in place; they stay open until Settings is left.
   Basic: language and startup, theme and layout, game folders and installing the mod loader, bringing mods from other
   managers, Mods folders, mod update checks, the trash, the in-game menu with its switch and key, the GameBanana
   account and mods for adults, usage counts and crash reports, and gachamod's version and updates. Under Advanced

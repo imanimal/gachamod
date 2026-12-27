@@ -188,7 +188,7 @@ export function GraphicsSection() {
     <Panel title={t("Hardware acceleration and rendering log")} icon="sliders" id="graphics">
       <div className="set-rows">
         <SetRow id="set-gpu" label={t("Hardware acceleration")}
-          tip={t("Turn it off if the window goes black or flickers. It changes on the next start. If you can't reach this setting, start gachamod.exe with --disable-gpu")}>
+          tip={t("Turn it off if the window goes black or flickers. Changes on the next start. If you can't reach this setting, start gachamod.exe with --disable-gpu")}>
           <GpuSwitch />
         </SetRow>
         <RenderLogRow />

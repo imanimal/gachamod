@@ -10,7 +10,7 @@ const fake = vi.hoisted(() => ({
 }));
 vi.mock("../../lib/api", () => ({}));
 vi.mock("../../lib/fixes", () => ({
-  VIEW_FIXES: { label: "View problems", run: () => {} }, onHealth: () => {}, fixWarningsPref: { ready: Promise.resolve(), get: () => fake.warn },
+  viewFixes: () => ({ label: "View problems", run: () => {} }), onHealth: () => {}, fixWarningsPref: { ready: Promise.resolve(), get: () => fake.warn },
   fixMods: async (_: string, ids: string[], byHand: boolean) => { fake.fixed.push(ids); return byHand ? 0 : ids.length; },
 }));
 vi.mock("../../lib/holds", () => ({ holdsPref: { ready: Promise.resolve() }, holdsNow: () => fake.held }));

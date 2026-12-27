@@ -5,7 +5,7 @@
 // counts up ("Installed 7 of 12 mods"). A mod installed by a drop (a Browse mod dragged onto a character, an outfit tab
 // or a profile) says it in the drop's own toast instead (drops.ts takeInstallNote), so a drop gives one toast with
 // Undo. Owner: LIBRARY area.
-import { errorText, library, queue, settings, type GameId, type ModEntry } from "../../lib/api";
+import { errorText, library, queue, settings, type GameId, type ModEntry, type ToastEvent } from "../../lib/api";
 import { takePickedOf } from "../../lib/gamebanana";
 import { Gone, record, toastUndo } from "../../lib/history";
 import { lackOf } from "../../lib/needs";
@@ -36,8 +36,8 @@ function firstMod(game: GameId, mod: ModEntry): { text: string; play: ToastActio
   const g = currentGame();
   if (g?.id !== game || lackOf(g) || !canPlay(g) || doingNow(g) !== "play") return null;
   return {
-    text: mod.character ? t("Installed {mod}. It's on. Press Play, then switch to {character} in the game to see it", { mod: mod.name, character: mod.character })
-      : t("Installed {mod}. It's on. Press Play to see it", { mod: mod.name }),
+    text: mod.character ? t("Installed {mod} and turned it on. Press Play, then switch to {character} in the game to see it", { mod: mod.name, character: mod.character })
+      : t("Installed {mod} and turned it on. Press Play to see it", { mod: mod.name }),
     play: { label: t("Play"), run: () => press(g, "play") },
   };
 }
@@ -95,16 +95,18 @@ export function takeInstallNote(modIds: string[], wait = 0): Promise<string | nu
   });
 }
 
-/** The player put another file in the place of the one a mod had. Undo lets the two change places again, with the files, the state and
- *  the options each had. */
-export async function sayNowUsing(rawText: string, { game, modId, page }: { game: GameId; modId: string; page?: number | null }, replaced: { trash: number; file: string }) {
+/** Another file is in the place of the one a mod had: an update, or one the player picked. Undo lets the two change places again, with the
+ *  files, the state and the options each had. */
+export async function sayNowUsing(rawText: string, { game, modId, page }: { game: GameId; modId: string; page?: number | null }, replaced: NonNullable<ToastEvent["replaced"]>) {
   let other = replaced.trash;
   const swap = async () => {
     if (!(await library.trash(game)).some((x) => x.id === other)) throw new Gone(t("The other file isn't in the trash any more"));
     publish(game, await library.trashRestore(other));
     other = (await library.trash(game)).find((x) => x.modId === modId && x.reason === "replaced")?.id ?? 0;
   };
-  const e = record({ label: t("Switched to {file}", { file: replaced.file }), undo: swap, redo: swap }, true);
+  const name = replaced.how === "swap" ? "" : (await library.list(game)).find((m) => m.id === modId)?.name ?? replaced.file;
+  const label = replaced.how === "swap" ? t("Switched to {file}", { file: replaced.file }) : replaced.how === "again" ? t("Downloaded {name} again", { name }) : t("Updated {name}", { name });
+  const e = record({ label, undo: swap, redo: swap }, true);
   const needs = await stillNeeds(game), text = tb(rawText);
   toastUndo(e, needs ? needs.say(text) : text, needs?.act ?? viewMod(game, modId, page));
 }
@@ -245,8 +247,8 @@ const turnOnText = (text: string, kind: Kind) => kind === "mods" ? t("{text}. Tu
 const onText = (text: string, off: ModEntry[], several = false) => several
   ? (!off.length ? t("{text}. The first one is on", { text })
     : tn(off.length, "{text}. The first one is on, and {n} other skin went off", "{text}. The first one is on, and {n} other skins went off", { text }))
-  : (!off.length ? t("{text}. It's on", { text })
-    : tn(off.length, "{text}. It's on, and {n} other skin went off", "{text}. It's on, and {n} other skins went off", { text }));
+  : (!off.length ? t("{text} and turned it on", { text })
+    : tn(off.length, "{text} and turned it on. {n} other skin went off", "{text} and turned it on. {n} other skins went off", { text }));
 
 /** What gacha-core fixes.rs `at_install` says about a mod that is still broken. */
 const OLD = /Made for an older game version/;

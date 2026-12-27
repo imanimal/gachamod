@@ -64,7 +64,7 @@ export const PLAIN: { title: string; text: string }[] = [
 ];
 
 /** Under those, in a line. */
-export const CHIPS = ["Hide or blur adult mods", "Share your library as a file", "Shows which mods have updates"];
+export const CHIPS = ["Hide or blur adult mods", "Share your mods as a ZIP", "Shows which mods have updates"];
 
 export const STEPS: { title: string; text: string }[] = [
   { title: "Run the installer", text: "Windows might give you a warning. Click More info, then Run anyway." },

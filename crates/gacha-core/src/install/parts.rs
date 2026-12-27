@@ -152,7 +152,7 @@ pub(crate) fn keep_part_states(new: &Path, was: &[crate::library::ModPart]) {
 }
 
 /// A group of candidates that make one mod in a bundle, with the name and character it gets.
-pub(super) struct BundleGroup { pub keys: Vec<String>, pub name: String, pub character: Option<String> }
+pub(super) struct BundleGroup { pub keys: Vec<String>, pub name: String, pub character: Option<String>, pub source: Option<crate::model::ModSource> }
 
 /// The character a candidate is for, from its own name and then the folders above it (nearest first).
 fn guess_character(m: &crate::aliases::Matcher, c: &Candidate) -> Option<String> {
@@ -185,6 +185,12 @@ fn skins_of_their_own(staging: &Path, all: &[Candidate], chars: &[Option<String>
 /// parts of one mod.
 pub(super) fn bundle_groups(d: &crate::db::Db, game: &str, staging: &Path, all: &[Candidate], nested: &Nested, meta: &InstallMeta) -> Option<Vec<BundleGroup>> {
     let from_a_page = meta.source.is_some();
+    if !from_a_page {
+        if let Some(pack) = crate::pack::folders::apart(d, game, staging, all) {
+            return Some(pack.into_iter().map(|p| BundleGroup { keys: p.keys, name: p.name, character: p.character, source: p.source }).collect());
+        }
+        if all.len() < 2 { return None; }
+    }
     if from_a_page && meta.character.as_deref().is_some_and(|c| !c.trim().is_empty()) { return None; }
     let origin_of = |key: &str| -> String {
         if from_a_page { return String::new(); }
@@ -215,7 +221,7 @@ pub(super) fn bundle_groups(d: &crate::db::Db, game: &str, staging: &Path, all: 
             let generic = |l: &str| l == "Mod" || GENERIC.contains(&l.to_ascii_lowercase().as_str());
             let name = if set.len() == 1 && !generic(&first.label) { first.label.clone() }
                 else { origin_name.or_else(|| character.clone()).unwrap_or_else(|| first.label.clone()) };
-            out.push(BundleGroup { keys: set.iter().map(|&i| all[i].key.clone()).collect(), name, character: character.clone() });
+            out.push(BundleGroup { keys: set.iter().map(|&i| all[i].key.clone()).collect(), name, character: character.clone(), source: None });
         }
     }
     Some(out)

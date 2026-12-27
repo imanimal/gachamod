@@ -74,7 +74,7 @@
   has3d: "3D 预览",
   hasUndo: "Ctrl+Z 几乎什么都能撤销",
   hasSpace: "找出重复的和从来不用的 Mod",
-  hasShare: "整个 Mod 库存成一个文件，发给朋友",
+  hasShare: "把 Mod 打包分享给朋友，也能存成其他管理器能用的 ZIP",
   inBroken: "Mod 坏了的时候",
   hasFind: "告诉你哪些 Mod 被版本更新弄坏了",
   hasFix: "能修的就修，还会留备份",

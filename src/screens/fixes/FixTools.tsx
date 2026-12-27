@@ -193,7 +193,7 @@ function DownloadedFixers({ game }: { game: GameId }) {
             <div className="row">
               <span className="grow">{f.tool}</span>
               <Button size="sm" variant="ghost" icon="folder" title={t("Open the folder in File Explorer")} onClick={() => void open(f)}>{t("Open folder")}</Button>
-              <Button size="sm" variant="ghost" icon="trash" busy={busy.has(`remove:${f.fileId}`)} title={t("Delete this fixer. It downloads again when a mod needs it")} onClick={() => void removeFixer(game, f)}>{t("Delete")}</Button>
+              <Button size="sm" variant="ghost" icon="trash" busy={busy.has(`remove:${f.fileId}`)} title={t("Delete this fixer. gachamod downloads it again when a mod needs it")} onClick={() => void removeFixer(game, f)}>{t("Delete")}</Button>
             </div>
             <span className="hint">{stops([f.file, f.size ? formatBytes(f.size) : "", timeAgo(f.at)].filter(Boolean))}</span>
           </li>
@@ -239,7 +239,7 @@ function NewFixers({ game, open }: { game: GameId; open: boolean }) {
           <Button size="sm" variant="ghost" icon="check" onClick={dismiss} title={t("Stop listing these here. They move to Dismissed fixers, and newer ones still show up")}>{t("Dismiss")}</Button>
         </div>
         <ul className="tp-list">
-          {fresh.slice(0, 6).map((tool) => <FixerRow key={tool.id} game={game} tool={tool} />)}
+          {fresh.map((tool) => <FixerRow key={tool.id} game={game} tool={tool} />)}
         </ul>
       </div>
     )}

@@ -9,7 +9,7 @@ import { saysAll, spellings } from "./shortForms";
 import { textureOnly } from "./textureOnly";
 import { library } from "./api/library";
 import { queue, type InstallMeta, type QueueItem, type QueueRequest } from "./api/online";
-import { currentGame } from "./store";
+import { currentGame, emitApp } from "./store";
 import { HOLD, joins, tied, track } from "./activity";
 import { localJob } from "./progress";
 import { doneHint } from "../shell/hints";
@@ -221,7 +221,7 @@ async function askJson(url: string, signal?: AbortSignal): Promise<unknown> {
         throw new Error(OFFLINE);
       }
       if (r.status >= 500 && attempt === 0) { await pause(800, signal); continue; }
-      if (r.status === 404) throw Object.assign(new Error(t("GameBanana doesn't have that page. It may have been removed.")), { notFound: true });
+      if (r.status === 404) throw Object.assign(new Error(t("GameBanana doesn't have that page. Somebody may have removed it.")), { notFound: true });
       if (!r.ok) throw new Error(t("GameBanana answered with an error ({status}). Try again in a minute.", { status: String(r.status) }));
       let body: unknown;
       try { body = await r.json(); } catch { throw new Error(t("GameBanana sent something gachamod couldn't read. Try again in a minute.")); }
@@ -1766,27 +1766,69 @@ export async function filterHq(cards: GbCard[], gbGameId: number, prio: Set<numb
 
 // ── updates ──
 
-interface RemoteFiles { at: number; files: Array<{ id: number; added: number; archived: boolean; name?: string; description?: string }> }
+type PageFile = Pick<GbFile, "id" | "added" | "archived"> & Partial<GbFile>;
+interface RemoteFiles { at: number; files: PageFile[] }
 const remoteFiles = new Map<number, RemoteFiles>();
 
-/** True when a non-archived file was added more than a minute after the installed copy. While the installed file is still
- *  on the page, those added within a day of it are its other looks, not an update. A Blender or other source file added
- *  later is no update. */
-export function hasNewerFile(mod: ModEntry, files: RemoteFiles["files"]): boolean { return newerFiles(mod, files).length > 0; }
+type HadFile = Pick<ModEntry, "source" | "installedAt"> & { sizeBytes?: number };
+/** A page's files without the ones that another mod here has: they are in already, beside this one. */
+const notIn = <F extends PageFile>(mods: ModEntry[], mod: ModEntry, files: F[]): F[] => {
+  const others = new Set(mods.filter((m) => m.id !== mod.id && m.source?.modId === mod.source?.modId).map((m) => m.source!.fileId));
+  return files.filter((f) => f.id === mod.source?.fileId || !others.has(f.id));
+};
 
-function newerFiles<F extends RemoteFiles["files"][number]>(mod: Pick<ModEntry, "source" | "installedAt">, files: F[]): F[] {
+/** True when the page has a file that takes the place of the installed one (`updateOf`). */
+export function hasNewerFile(mod: HadFile, files: PageFile[]): boolean { return updateOf(mod, files) !== null; }
+
+/** Files posted after the installed copy: more than a minute, and while the installed file is still on the page more than a day, as
+ *  those are its other looks. No archived ones, no Blender or other source file. */
+function newerFiles(mod: HadFile, files: GbFile[]): GbFile[] {
   const base = mod.source?.remoteUpdated || mod.installedAt || 0;
   const still = files.some((f) => !f.archived && f.id === mod.source?.fileId);
-  return files.filter((f) => !f.archived && f.id !== mod.source?.fileId && sameEdition(mod.source, f.name) && f.added > base + (still ? BATCH : 60) && !isSourceFile({ name: f.name ?? "", description: f.description ?? "" }));
+  return files.filter((f) => !f.archived && f.id !== mod.source?.fileId && sameEdition(mod.source, f.name) && f.added > base + (still ? BATCH : 60) && !isSourceFile(f));
 }
 
-/** The newest file the update check found for a mod (`added` in seconds), as GameBanana listed it when last asked
+/** Its author says it goes into the mod that is there. */
+const INTO_MOD = /\b(over ?(writ|rid)(e|es|ing)|just a patch|(mod|files?) required|you need (the )?(base|main|original|first)|with the (first|main|other) (file|mod|one)|(in|into|inside|over) (the |your )?((folder of (the |your )?mod)|(mod('?s)? folder)))\b/i;
+/** The same mod by its file's name, whatever its version. */
+const sameName = (a: string, b: string) => { const n = (x: string) => fileStem(says({ name: x, description: "" })); return n(a) !== "" && n(a) === n(b); };
+/** A file that only adds to the mod that is in or repairs it (icons, a weapon, an .ini, a fix) instead of taking its place. `whole`: the
+ *  size of the mod it would replace. */
+function isPart(f: GbFile, had: string | null, whole: number): boolean {
+  const name = says({ name: f.name, description: "" }), start = f.description.replace(/^\W*((standalone|only|just|the) )?/i, "").replace(/^.*\bupdated?\b.*$/is, "");
+  if (BESIDE.test(name) || LOADER.test(f.name) || LEANS.test(f.description)) return true;
+  if (had && sameName(had, f.name)) return false;
+  if (had && ALONG.some((w) => (w.test(name) || w.exec(start)?.index === 0) && !new RegExp(w.source.replace(/\\b/g, ""), "i").test(had))) return true;
+  const smaller = f.size > 0 ? whole / f.size : 0;
+  if (smaller >= 2 && INTO_MOD.test(f.description)) return true;
+  return !/\bmain\b/i.test(says(f)) && (smaller >= 20 || (smaller >= 8 && EXTRA.test(says(f))));
+}
+
+/** The file that takes the place of an installed one, or null: the page's newer files without the ones that are only a part, and of these
+ *  the one named most like it, so "Coat Blue v2" follows "Coat Blue" and not "Coat Red v2". The file the main button takes has none by
+ *  itself, however many add-ons came after it. */
+function updateOf(mod: HadFile, page: PageFile[]): GbFile | null {
+  const files = page.map((f) => ({ name: "", description: "", size: 0, downloads: 0, md5: null, downloadUrl: "", analysis: null, ...f }));
+  const had = files.find((f) => f.id === mod.source?.fileId), name = mod.source?.fileName ?? null;
+  if (had && !had.archived && installOrder({ files })[0] === had) return null;
+  // the size of an installed file that is gone from the page: about a third of what it unpacked to
+  const whole = (had && !had.archived && had.size) || (mod.sizeBytes ?? 0) / 3 || Math.max(0, ...files.filter((f) => !f.archived && !isSourceFile(f)).map((f) => f.size));
+  const newer = newerFiles(mod, files).filter((f) => !isPart(f, name, whole));
+  if (!name || newer.length < 2) return newer[0] ?? null;
+  const words = (n: string) => new Set(says({ name: n, description: "" }).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w && !/^v?\d+[a-z]?$/.test(w)));
+  const want = words(name);
+  const like = (f: GbFile) => { const w = words(f.name); return (2 * [...w].filter((x) => want.has(x)).length) / Math.max(1, w.size + want.size); };
+  const top = Math.max(...newer.map(like));
+  return mainFile(top >= 0.5 ? newer.filter((f) => like(f) === top) : newer);
+}
+
+/** The file the update check found for a mod (`added` in seconds), as GameBanana listed it when last asked
  *  this session (`at`, in ms). Null when this session hasn't asked about the mod or it has no newer file. */
 export function newerFile(mod: ModEntry): { name: string | null; added: number; at: number } | null {
   const c = mod.source ? remoteFiles.get(mod.source.modId) : undefined;
   if (!c) return null;
-  const best = newerFiles(mod, c.files).sort((a, b) => b.added - a.added)[0];
-  return best ? { name: best.name ?? null, added: best.added, at: c.at } : null;
+  const best = updateOf(mod, c.files);
+  return best ? { name: best.name || null, added: best.added, at: c.at } : null;
 }
 
 /** When GameBanana was last asked about any of these mods' files this session (ms), or null. */
@@ -1828,8 +1870,7 @@ export async function lookForUpdates(mods: ModEntry[]): Promise<UpdateCheck> {
           const o = obj(r);
           const id = num(o?._idRow);
           if (!o || id === null) continue;
-          const files = arr(o._aFiles).map((f) => parseFile(f, false)).filter((f): f is GbFile => !!f)
-            .map((f) => ({ id: f.id, added: f.added, archived: f.archived, name: f.name, description: f.description }));
+          const files = arr(o._aFiles).map((f) => parseFile(f, false)).filter((f): f is GbFile => !!f);
           remoteFiles.set(id, { at: now, files });
         }
       } catch (e) {
@@ -1841,8 +1882,25 @@ export async function lookForUpdates(mods: ModEntry[]): Promise<UpdateCheck> {
     }
   } finally { job?.end(); }
   // A mod GameBanana didn't answer for keeps the flag it had.
-  const ids = tracked.filter((m) => { const c = remoteFiles.get(m.source!.modId); return c && !missed.has(m.source!.modId) ? hasNewerFile(m, c.files) : !!m.updateAvailable; }).map((m) => m.id);
+  const ids = tracked.filter((m) => { const c = remoteFiles.get(m.source!.modId); return c && !missed.has(m.source!.modId) ? hasNewerFile(m, notIn(mods, m, c.files)) : !!m.updateAvailable; }).map((m) => m.id);
   return { ids, tracked: tracked.length, failed: tracked.filter((m) => missed.has(m.source!.modId)).length, error };
+}
+
+/** How big files of mod pages are to download, by file id. Without the ones no page has any more, and without all when GameBanana doesn't
+ *  answer: then nobody knows. */
+export async function downloadSizes(modIds: number[], signal?: AbortSignal): Promise<Map<number, number>> {
+  const out = new Map<number, number>(), ids = [...new Set(modIds)];
+  for (let i = 0; i < ids.length; i += 50) {
+    const raw = await getJson(`${GB}/Mod/Multi?_csvRowIds=${ids.slice(i, i + 50).join(",")}&_csvProperties=_idRow,_aFiles`, signal);
+    for (const f of arr(raw).flatMap((r) => arr(obj(r)?._aFiles)).map((f) => parseFile(f, false))) if (f && f.size > 0) out.set(f.id, f.size);
+  }
+  return out;
+}
+
+/** What these mods are to download together: several of one file come with one download. 0 when it isn't known for all of them. */
+export function downloadTotal(mods: Array<{ fileId: number | null }>, sizes: ReadonlyMap<number, number>): number {
+  const all = [...new Set(mods.map((m) => m.fileId))].map((id) => (id === null ? undefined : sizes.get(id)));
+  return all.every((n) => n !== undefined) ? all.reduce<number>((s, n) => s + n!, 0) : 0;
 }
 
 // ── queueing ──
@@ -1895,8 +1953,8 @@ function partRequest(game: GameId, mod: GbMod, file: GbFile, set: GbFile[]): Que
 }
 
 /** Queue one file of a mod for download and install. `replaces`: library id of the mod it updates. `picked`: the
- *  file came from bestFile, so the mod's other files are tried when it has no mod in it. A file the user picked
- *  from the list is never swapped for another. `was`: the file of the copy that was here, for a page with editions. `swap`: the player
+ *  file came from bestFile, so the mod's other files are tried when it has no mod in it, but never in the place of a mod that is here. A file
+ *  the user picked from the list is never swapped for another. `was`: the file of the copy that was here, for a page with editions. `swap`: the player
  *  put this file in the place of the one `replaces` has, which is no update: the message says so, with Undo. */
 export async function queueModFile(game: GameId, mod: GbMod, file: GbFile, replaces?: string, picked = false, was?: string | null, swap = false): Promise<QueueItem | null> {
   if (file.flagged) throw new SeePage(mod.files.some((f) => !f.archived && !f.flagged) ? t("GameBanana's virus scan found something in {file}, so gachamod doesn't install it. Pick another file on the mod's page", { file: file.name })
@@ -1909,7 +1967,7 @@ export async function queueModFile(game: GameId, mod: GbMod, file: GbFile, repla
     picked = false;
   }
   const set = picked && !replaces ? fileSet(mod, file) : [file];
-  const item = await queue.add(set.length > 1 ? partRequest(game, mod, file, set) : buildRequest(game, mod, file, replaces, picked ? installOrder(mod) : [], picked ? patchesFor(mod, file) : [], swap));
+  const item = await queue.add(set.length > 1 ? partRequest(game, mod, file, set) : buildRequest(game, mod, file, replaces, picked && !replaces ? installOrder(mod) : [], picked ? patchesFor(mod, file) : [], swap));
   // a page that splits its mod over numbered files: one click takes them all. What several pages share is taken once
   if (set.length > 1) {
     const stem = (n: string) => says({ name: n, description: "" }).replace(/\bv?\d+\b/gi, "").trim().toLowerCase();
@@ -2004,7 +2062,7 @@ export const isStandIn = (mod: Pick<GbMod, "sources">, f: Pick<GbFile, "name" | 
 
 /** The files to install, best first: the one most players want (`mainFile`), the other mod files, then Blender and other
  *  source files, each newest first, and last what the virus scan flagged. Archived files are left out. */
-export function installOrder(mod: GbMod): GbFile[] {
+export function installOrder(mod: Pick<GbMod, "files" | "sources">): GbFile[] {
   const current = mod.files.filter((f) => !f.archived && !isStandIn(mod, f)).sort((a, b) => b.added - a.added);
   const clean = current.filter((f) => !f.flagged), mods = clean.filter((f) => !isSourceFile(f)), main = mainFile(mods);
   return [...(main ? [main] : []), ...mods.filter((f) => f !== main), ...clean.filter((f) => isSourceFile(f)), ...current.filter((f) => f.flagged)];
@@ -2126,16 +2184,10 @@ export async function versionsOf(mod: GbMod, have: number[], signal?: AbortSigna
 /** Pages with more files than this are rare, and each list is a question to GameBanana. */
 const MAX_LISTED = 12;
 
-/** The file that updates an installed one: of the newer files, the one named most like it, so "Coat Blue v2" follows
- *  "Coat Blue" and not "Coat Red v2". */
-export function updateFile(mod: GbMod, had: ModEntry["source"]): GbFile | null {
-  const newer = newerFiles({ source: had, installedAt: 0 }, mod.files);
-  if (!had?.fileName || newer.length < 2) return newer[0] ?? bestFile(mod);
-  const words = (n: string) => new Set(says({ name: n, description: "" }).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w && !/^v?\d+[a-z]?$/.test(w)));
-  const want = words(had.fileName);
-  const like = (f: GbFile) => { const w = words(f.name); return (2 * [...w].filter((x) => want.has(x)).length) / Math.max(1, w.size + want.size); };
-  const top = Math.max(...newer.map(like));
-  return mainFile(top >= 0.5 ? newer.filter((f) => like(f) === top) : newer);
+/** The file of a page that updates an installed one, by the same rule as the update check. A mod whose file nobody knows (a page set by
+ *  hand) gets the page's main one. `mods`: the library, whose other files of the page are no update. */
+export function updateFile(mod: GbMod, had: Pick<ModEntry, "id" | "source"> & { sizeBytes?: number }, mods: ModEntry[] = []): GbFile | null {
+  return updateOf({ ...had, installedAt: 0 }, notIn(mods, had as ModEntry, mod.files)) ?? (had.source?.fileId || had.source?.fileName ? null : bestFile(mod));
 }
 
 /** A tool's newest file that isn't archived. A tool's files are scripts, so its source files are what to take. */
@@ -2169,8 +2221,10 @@ export async function queueLatest(game: GameId, modId: number, replaces?: string
   const mod = await modPage(modId);
   if (!mod) return null;
   // an update fetches the look that is installed
-  const had = replaces ? (await library.list(game)).find((m) => m.id === replaces)?.source : null;
-  const file = had?.modId === modId ? updateFile(mod, had) : bestFile(mod);
+  const mods = replaces ? await library.list(game) : [], had = mods.find((m) => m.id === replaces && m.source?.modId === modId);
+  const file = had ? updateFile(mod, had, mods) : bestFile(mod);
+  // the badge was from a check that said otherwise
+  if (!file && had?.updateAvailable) { await library.markUpdates(game, mods.filter((m) => m.updateAvailable && m !== had).map((m) => m.id)); emitApp({ type: "library-refresh", game }); }
   if (!file && mod.sources?.length) throw new OnlyElsewhere(t("{name} isn't on GameBanana itself. The mod's page has the links", { name: mod.name }));
   return file ? queueModFile(game, mod, file, replaces, true, was) : null;
 }

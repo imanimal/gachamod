@@ -17,6 +17,7 @@ export async function installLatest(game: GameId, modId: number, replaces?: stri
     const item = await queueLatest(game, modId, replaces);
     if (!item) {
       const name = (await modPage(modId))?.name;
+      if (name && replaces) { toast(t("Couldn't find a newer file for {mod} on GameBanana", { mod: name }), true, modPageButton(modId)); return; }
       if (name) toast(t("{name} has no file on GameBanana. The mod's page may say where to get it", { name }), true, modPageButton(modId));
       else toast(t("GameBanana didn't send that mod's page. Try again in a minute"), true, again);
       return;

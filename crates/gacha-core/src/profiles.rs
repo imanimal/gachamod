@@ -151,10 +151,16 @@ fn free_name(db: &Db, game: &str, name: &str, except: Option<i64>) -> Result<Str
     Ok(cand)
 }
 
-fn insert(db: &Db, game: &str, name: &str, active: bool) -> Result<i64> {
+/// None when the name was taken by now: the menus are read on a connection of their own at the start, and that makes profiles too.
+fn insert(db: &Db, game: &str, name: &str, active: bool) -> Result<Option<i64>> {
     let t = now();
-    db.conn.execute("INSERT INTO profiles (game, name, active, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)", params![game, name, active as i64, t])?;
-    Ok(db.conn.last_insert_rowid())
+    let n = db.conn.execute("INSERT INTO profiles (game, name, active, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4) ON CONFLICT DO NOTHING", params![game, name, active as i64, t])?;
+    Ok((n > 0).then(|| db.conn.last_insert_rowid()))
+}
+
+/// A new profile under this name, or the next free one like it.
+fn insert_free(db: &Db, game: &str, name: &str) -> Result<i64> {
+    loop { if let Some(id) = insert(db, game, &free_name(db, game, name, None)?, false)? { return Ok(id); } }
 }
 
 /// Save every mod's state and the values of the mods that are on (and those kept for mods that are off) into a
@@ -172,7 +178,7 @@ fn store_values(db: &Db, id: i64, game: &str) -> Result<()> { store(db, id, game
 /// otherwise only a mod the profile has no row for gets one.
 fn store(db: &Db, id: i64, game: &str, states: bool) -> Result<()> {
     let mods = library::list(db, game)?;
-    if !states { note_difference(db, id, game, &mods)?; }
+    if !states && active_id(db, game)? == Some(id) { note_difference(db, id, game, &mods)?; }
     let waits = db.setting(&pending_key(game))?.as_deref() == Some(id.to_string().as_str());
     let mut own = if waits { values::with_news(db, id, game)? } else { HashMap::new() };
     // d3dx_user.ini and the kept values are read once for every mod
@@ -252,8 +258,7 @@ fn saved_vars_of(m: &crate::model::ModEntry, importer: Option<&std::path::Path>,
 pub fn list(db: &Db, game: &str) -> Result<Vec<Profile>> {
     let none = db.conn.query_row("SELECT COUNT(*) FROM profiles WHERE game = ?1", [game], |r| r.get::<_, i64>(0))? == 0;
     if none {
-        let id = insert(db, game, "Default", true)?;
-        crate::progress::aside(0.0, 0.0, || store_state(db, id, game))?;
+        if let Some(id) = insert(db, game, "Default", true)? { crate::progress::aside(0.0, 0.0, || store_state(db, id, game))?; }
     } else if active_id(db, game)?.is_none() {
         // never leave a game without an active profile
         db.conn.execute("UPDATE profiles SET active = 1 WHERE id = (SELECT MIN(id) FROM profiles WHERE game = ?1)", [game])?;
@@ -296,8 +301,7 @@ pub fn create(db: &Db, game: &str, name: &str, copy_from: Option<i64>) -> Result
     games::require_def(game)?;
     // make sure the game has its Default first, so the new one is never the only one
     list(db, game)?;
-    let name = free_name(db, game, name, None)?;
-    let id = insert(db, game, &name, false)?;
+    let id = insert_free(db, game, name)?;
     match copy_from {
         Some(src) => {
             let s = get(db, src)?;
@@ -318,15 +322,16 @@ pub fn create(db: &Db, game: &str, name: &str, copy_from: Option<i64>) -> Result
 pub fn create_with(db: &Db, game: &str, name: &str, states: &HashMap<String, bool>) -> Result<Profile> {
     games::require_def(game)?;
     list(db, game)?;
-    let name = free_name(db, game, name, None)?;
     let mods = library::list(db, game)?;
-    let id = insert(db, game, &name, false)?;
+    let id = insert_free(db, game, name)?;
     let tx = db.conn.unchecked_transaction()?;
     for m in &mods {
         let on = states.get(&m.id).copied().unwrap_or(m.enabled);
         tx.execute("INSERT OR REPLACE INTO profile_mods (profile_id, mod_id, enabled) VALUES (?1, ?2, ?3)", params![id, m.id, on as i64])?;
     }
     tx.commit()?;
+    // its options are the ones set now
+    store_values(db, id, game)?;
     get(db, id)
 }
 
@@ -437,7 +442,10 @@ pub fn activate(db: &Db, id: i64) -> Result<SwitchReport> {
         values::look(db, &game);
         let before = rows(db, was)?;
         crate::progress::aside(0.0, 0.05, || store_values(db, was, &game))?;
-        if out.is_some() { keep_version(db, was, "switch", &before)?; }
+        if out.is_some() {
+            keep_version(db, was, "switch", &before)?;
+            values::first_time(db, &game, was, id)?;
+        }
     }
     let mark = |id: i64| db.conn.execute("UPDATE profiles SET active = (id = ?1) WHERE game = ?2", params![id, game]);
     mark(id)?;
@@ -1553,6 +1561,51 @@ hash = 0011aabb
         library::game_closed(&d, "zzz");
         let file = std::fs::read_to_string(t.root.join("ZZMI").join("d3dx_user.ini")).unwrap();
         assert!(file.contains("alpha\\mod.ini\\hat = 1"), "Home's, not what was set in Other: {file}");
+    }
+
+    /// An option nobody had touched yet, changed in one profile: the other goes back to what the mod starts with, also when it was
+    /// brought over from another manager and has no values at all.
+    #[test]
+    fn an_option_a_profile_never_had_is_the_mods_own_there() {
+        for running in [false, true] {
+            let (t, db, m) = tree("values-never", &["Alpha"]);
+            std::fs::write(t.mods.join("Alpha/mod.ini"), "[Constants]\nglobal persist $hat = 1\nglobal persist $coat = 3\n[TextureOverrideBody]\nhash = 0011aabb\n").unwrap();
+            let d = db.lock().unwrap();
+            let line = |mark: &str| std::fs::read_to_string(t.root.join("ZZMI").join("d3dx_user.ini")).unwrap().contains(mark);
+            let home = list(&d, "zzz").unwrap()[0].id;
+            let other = create(&d, "zzz", "Other", None).unwrap().id;
+            activate(&d, other).unwrap();
+            hats(&t, &[("Alpha", 0)]);
+            crate::launch::TEST_RUNNING.with(|r| r.set(running));
+            activate(&d, home).unwrap();
+            crate::launch::TEST_RUNNING.with(|r| r.set(false));
+            library::game_closed(&d, "zzz");
+            assert_eq!((hat(&d, home, &m[0]).as_deref(), hat(&d, other, &m[0]).as_deref()), (Some("1"), Some("0")), "running: {running}");
+            assert!(line("alpha\\mod.ini\\hat = 1"), "running: {running}");
+            activate(&d, other).unwrap();
+            assert!(line("alpha\\mod.ini\\hat = 0"), "Other's own, running: {running}");
+            // a loadout from another manager starts with the options as they are now
+            let brought = create_with(&d, "zzz", "Brought", &HashMap::new()).unwrap().id;
+            activate(&d, brought).unwrap();
+            assert!(line("alpha\\mod.ini\\hat = 0"), "Brought, running: {running}");
+        }
+    }
+
+    /// The window and what reads the menus at the start have a connection each: both may find a game without profiles, or a name free.
+    #[test]
+    fn two_connections_never_make_the_same_profile() {
+        let dir = std::env::temp_dir().join(format!("gachamod-test-profile-race-{}-{}", std::process::id(), library::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db::open(&dir.join("t.sqlite")).unwrap();
+        // the other one is always a moment faster, after this one looked
+        db.conn.execute_batch("CREATE TEMP TRIGGER faster BEFORE INSERT ON main.profiles WHEN NEW.name NOT LIKE '%(2)'
+            BEGIN INSERT INTO profiles (game, name, active, created_at, updated_at) VALUES (NEW.game, NEW.name, NEW.active, 1, 1); END").unwrap();
+        let first = list(&db, "zzz").unwrap();
+        assert_eq!(first.iter().map(|p| (p.name.as_str(), p.active)).collect::<Vec<_>>(), [("Default", true)]);
+        assert_eq!(create(&db, "zzz", "From Hestia", None).unwrap().name, "From Hestia (2)");
+        assert_eq!(create_with(&db, "zzz", "A preset", &HashMap::new()).unwrap().name, "A preset (2)");
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

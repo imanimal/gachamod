@@ -210,13 +210,15 @@ fn refuses_newer_format_and_unknown_games() {
     // a file with a game that is set up and one that isn't opens, and says which can't come in
     let p4 = e.root.join("both.gmod");
     let both = Manifest { format: 2, kind: "all".into(), games: vec![
-        GamePart { game: "zzz".into(), mods: vec![PackedMod { sidecar: Sidecar { name: "A".into(), source: Some(gb(1, 2)), ..Default::default() }, ..Default::default() }], ..Default::default() },
+        GamePart { game: "zzz".into(), mods: vec![PackedMod { sidecar: Sidecar { name: "A".into(), source: Some(gb(1, 2)), ..Default::default() }, size: 31_100_000, ..Default::default() }], ..Default::default() },
         GamePart { game: "gi".into(), mods: vec![PackedMod { sidecar: Sidecar { name: "B".into(), ..Default::default() }, ..Default::default() }], ..Default::default() },
     ], ..Default::default() };
     write(&both, &p4);
     let pv = inspect(&lock(&e.db), &p4).unwrap();
     assert_eq!(pv.games.iter().map(|g| (g.game.as_str(), g.ready)).collect::<Vec<_>>(), vec![("zzz", true), ("gi", false)]);
     assert_eq!(pv.mods.iter().map(|m| m.how.as_str()).collect::<Vec<_>>(), vec!["download", "missing"]);
+    // how big the folder was on the sender's PC isn't how much there is to download
+    assert_eq!((pv.mods[0].size, pv.mods[0].file_id), (0, Some(2)));
 }
 
 /// The sending PC: a linked mod with a rebound key and a picked option, and a mod with no link.

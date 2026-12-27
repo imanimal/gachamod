@@ -1,12 +1,13 @@
 // The search, filters and sort over the lists in Settings › Storage (disk space, biggest mods, copies, backups, Mods
-// cleanup) and Mods › Trash. Each list keeps its choices for the session under its own id. The filters are the
+// cleanup) and Mods › Trash. Each list keeps its choices under its own id while its screen is open. The filters are the
 // app's Selects, like the sort in Mods, so the mouse, the keyboard and a controller reach every one. A row names what
 // a person recognises (the mod, its character, a picture) with the folder as a quieter line under it.
 // Owner: SYSTEM area.
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Button, SearchField, Select } from "../../ui/kit";
 import { nameOrder } from "../library/modFilters";
 import { t } from "../../lib/i18n";
+import { keepOnPage, keptOnPage, useNav } from "../../lib/store";
 import "./storage.css";
 
 /** A sort and its direction. */
@@ -50,12 +51,21 @@ export function ageFits(unixSecs: number, pick: AgePick, now = Date.now() / 1000
   return pick.startsWith("lt") ? days <= n : days > n;
 }
 
-/** One list's search, sort and filters, kept for the session under `id`. */
+/** One list's search, sort and filters under `id`, kept while its screen is open (`forgetLists`) and with each step of the history, so
+ *  Back finds the list as it was. The sort stays for the session. */
 export interface ListState<F extends Record<string, string>> { q: string; sort: SortChoice; f: F }
 const kept = new Map<string, ListState<Record<string, string>>>();
+const starts = new Map<string, Record<string, string>>();
+/** The screen with these lists was left: the next visit shows them whole. */
+export function forgetLists(prefix: string) {
+  for (const [id, s] of kept) if (id.startsWith(prefix)) kept.set(id, { q: "", sort: s.sort, f: starts.get(id) ?? {} });
+}
 
 export function useListState<F extends Record<string, string>>(id: string, start: { sort: SortChoice; f: F }) {
-  const [s, setS] = useState<ListState<F>>(() => (kept.get(id) as ListState<F> | undefined) ?? { q: "", ...start });
+  const [s, setS] = useState<ListState<F>>(() => keptOnPage<ListState<F>>(id) ?? (kept.get(id) as ListState<F> | undefined) ?? { q: "", ...start });
+  starts.set(id, start.f);
+  const { n: step } = useNav();
+  useEffect(() => { keepOnPage(id, s); }, [step, id, s]);
   const put = (next: ListState<F>) => { kept.set(id, next); setS(next); };
   const filtered = (Object.keys(start.f) as Array<keyof F>).some((k) => s.f[k] !== start.f[k]);
   return {

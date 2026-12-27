@@ -12,7 +12,7 @@ import { go } from "../lib/store";
 import type { IconName } from "../ui/Icon";
 import type { Card, ModCard } from "../screens/fixes/cards";
 import { cardLine, fileLine } from "../screens/fixes/words";
-import { press, restartWithMods } from "../screens/home/PlayButton";
+import { restartWithMods } from "../screens/home/PlayButton";
 import { openDetails, setOn } from "../screens/library/actions";
 import { libKind } from "../screens/library/kinds";
 import { problemsRoute } from "../screens/library/problemsPlace";
@@ -136,7 +136,7 @@ export function otherOutfit({ mod }: ModFacts): Answer | null {
 export function waitsForGame({ game, waits }: ModFacts): Answer | null {
   if (!waits) return null;
   return loadsItself(game)
-    ? { say: t("{game} reads mods when it starts. Close it and press Play to see your changes", { game: gameName(game) }), button: { label: t("Close the game"), icon: "stop", run: () => press(game, "running") } }
+    ? { say: t("{game} reads mods when it starts. Close it and press Play to see your changes", { game: gameName(game) }), button: { label: t("Close it and play"), icon: "refresh", run: () => void restartWithMods(game.id) } }
     : { say: t("{game} hasn't loaded your last changes yet. Press {key} in the game", { game: gameName(game), key: game.reloadKey }), button: { label: t("Load them now"), icon: "refresh", run: () => void reloadInGame(game) } };
 }
 

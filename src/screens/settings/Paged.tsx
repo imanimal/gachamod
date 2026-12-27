@@ -32,12 +32,11 @@ import { SearchResults } from "./SearchResults";
 import { makePull, type Pull } from "./pull";
 import { useSearchHint } from "./searchHints";
 
-// ── what's open: each page's Advanced settings ("more.<page>") and the folded group ("group") ──
+// ── what's open: each page's Advanced settings ("more.<page>") and the folded group ("group"), until the screen is left ──
 
-const OPEN_KEY = "gm.settings.open";
-let opened: Record<string, true> = (() => {
-  try { return (JSON.parse(localStorage.getItem(OPEN_KEY) ?? "{}") as Record<string, true> | null) ?? {}; } catch { return {}; }
-})();
+// they were kept between starts once
+try { localStorage.removeItem("gm.settings.open"); } catch { /* storage off */ }
+let opened: Record<string, true> = {};
 const openSubs = new Set<() => void>();
 const GROUP = "group";
 const moreKey = (page: string) => `more.${page}`;
@@ -47,7 +46,6 @@ function setOpen(key: string, on: boolean) {
   const next = { ...opened };
   if (on) next[key] = true; else delete next[key];
   opened = next;
-  try { localStorage.setItem(OPEN_KEY, JSON.stringify(next)); } catch { /* it stays this way until gachamod closes */ }
   openSubs.forEach((f) => f());
 }
 
@@ -184,6 +182,8 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
   const pull = useRef<Pull | null>(null);
   const nav = useRef<HTMLElement>(null);
   const groupOpen = useOpen(GROUP);
+  // a search or a link opens what it leads to, which nobody asked to find open the next time
+  useEffect(() => () => { opened = {}; }, []);
   /** Every page with something on it. */
   const shown = pages.filter((p) => present.includes(p.id));
   const current = shown.some((p) => p.id === active) ? active : shown[0]?.id ?? active;
@@ -326,7 +326,7 @@ export function Paged({ name, label, pages, fallback, near, under, fold, onShow,
 
   // a page or a row from the route. A row whose list is still loading may not be there yet, so it waits a moment; a
   // row that still isn't drawn then shows its panel. The closed group and a closed Advanced settings on the way open
-  // first (and stay open, as if opened by hand), and the scroll waits for what they show to be laid out.
+  // first (and stay open until Settings is left, as if opened by hand), and the scroll waits for what they show to be laid out.
   useEffect(() => {
     const id = route.section;
     if (!id) return;

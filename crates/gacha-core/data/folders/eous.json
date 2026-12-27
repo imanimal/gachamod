@@ -1,0 +1,9 @@
+{
+  "name": "Eous Modify",
+  "about": "Eous Modify keeps a mod in agents/<agent>/<mod>. github.com/khawpunkp/Eous-Modify 14d740c: scanner/mod.rs, definitions/zzz.toml.",
+  "top": "agents",
+  "none": "_uncategorized",
+  "names": {
+    "zzz": {"Alexandrina Sebastiane": "rina", "Alice Thymefield": "alice", "Anby Demara": "anby", "Anton Ivanov": "anton", "Aria": "aria", "Asaba Harumasa": "harumasa", "Astra Yao": "astra", "Banyue": "banyue", "Belle": "belle", "Ben Bigger": "ben", "Billy Kid": "billy", "Burnice White": "burnice", "Caesar King": "caesar", "Cissia": "cissia", "Claret Flint": "claret", "Corin Wickes": "corin", "Dialyn": "dialyn", "Ellen Joe": "ellen", "Evelyn Chevalier": "evelyn", "Grace Howard": "grace", "Hoshimi Miyabi": "miyabi", "Hugo Vlad": "hugo", "Jane Doe": "jane", "Ju Fufu": "fufu", "Koleda Belobog": "koleda", "Komano Manato": "manato", "Lighter": "lighter", "Lucia Elowen": "lucia", "Luciana de Montefio": "lucy", "Nangong Yu": "nangong", "Nekomiya Mana": "nekomata", "Nicole Demara": "nicole", "Norma Hollowell": "norma", "Orphie Magnusson": "orphie", "Pan Yinhu": "pan", "Piper Wheel": "piper", "Promeia": "promeia", "Pulchra Fellini": "pulchra", "Pyrois": "pyrois", "Qingyi": "qingyi", "Remielle Dan": "remielle", "Roxy Ifrita Pryce": "roxy", "Seed": "seed", "Seth Lowell": "seth", "Sigrid de L'Azur": "sigrid", "Soldier 0 Anby": "soldier0", "Soldier 11": "soldier11", "Soukaku": "soukaku", "Starlight Billy": "sbilly", "Sunna": "sunna", "Trigger": "trigger", "Velina Airgid": "velina", "Vivian Banshee": "vivian", "Von Lycaon": "lycaon", "Wise": "wise", "Yanagi Tsukishiro": "yanagi", "Ye Shunguang": "shunguang", "Yidhari Murphy": "yidhari", "Yixuan": "yixuan", "Yuzuha Ukinami": "yuzuha", "Zhao": "zhao", "Zhu Yuan": "zhu"}
+  }
+}

@@ -24,6 +24,7 @@ import { focusGame } from "../../shell/commands";
 import { openKofi } from "../../lib/support";
 import { useSupporters } from "../../lib/supporters";
 import { More, Paged } from "./Paged";
+import { forgetLists } from "./ListTools";
 import "./settings.css";
 import { AccountSection } from "./AccountSection";
 import { askPakLoader } from "./PakLoader";
@@ -109,6 +110,7 @@ function pageShown(id: string | null) {
 
 export function Settings() {
   const testing = useTesting();
+  useEffect(() => () => forgetLists("storage."), []);
   return (
     <div className="page settings pg-screen">
       <PageHeader title={t("Settings")} icon="settings" />
@@ -446,7 +448,7 @@ function XxmiSection() {
           <div className="row">
             <Button variant="primary" icon="install" busy={setup.running} onClick={() => void installLoaders().then(load)}
               title={t("Downloads XXMI Launcher and the mod loaders of the games on this PC from their GitHub pages (about 65 MB)")}>{t("Install XXMI Launcher")}</Button>
-            <Button onClick={() => void pick()} title={t("Pick the folder XXMI Launcher is in")}>{t("It's in another folder")}</Button>
+            <Button onClick={() => void pick()} title={t("Pick the folder XXMI Launcher is in")}>{t("XXMI is in another folder")}</Button>
           </div>
         </div>
       ) : (

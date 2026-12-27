@@ -251,18 +251,21 @@ describe("Undo and Redo of everything that turns mods on or off", () => {
 describe("a file put in the place of another one", () => {
   it("changes places with it on Undo and Redo, on or off and with what the player set since", async () => {
     const { demoDb } = await import("../../lib/demo/db"), { demoReplaced } = await import("../../lib/demo/library"), { sayNowUsing } = await import("./afterInstall");
+    // an update is undone the same way: the version from before is back, and the mod stays on
+    for (const [how, label] of [["swap", "Switched to weapon.zip"], ["update", "Updated The troubles"]] as const) {
     const old = await mod(ELLEN[1]!), file = async () => (await mod(ELLEN[1]!)).source!.fileName;
     const put = (m: ModEntry) => demoDb.mods.set(GAME, demoDb.mods.get(GAME)!.map((x) => (x.id === m.id ? m : x)));
     put({ ...old, source: { ...old.source!, fileName: "outfit.zip" } });
     const was = await mod(ELLEN[1]!);
     put({ ...was, source: { ...was.source!, fileName: "weapon.zip" } });
-    await sayNowUsing("Now using weapon.zip", { game: GAME, modId: old.id }, { trash: demoReplaced(was), file: "weapon.zip" });
-    expect(entries()[0]!.label).toBe("Switched to weapon.zip");
+    await sayNowUsing("Now using weapon.zip", { game: GAME, modId: old.id }, { trash: demoReplaced(was), file: "weapon.zip", how });
+    expect(entries()[0]!.label.startsWith(label), entries()[0]!.label).toBe(true);
     expect(await undo()).toBe(true);
     expect([await file(), (await mod(ELLEN[1]!)).enabled]).toEqual(["outfit.zip", was.enabled]);
     expect(await redo()).toBe(true);
     expect(await file()).toBe("weapon.zip");
     expect(await undo()).toBe(true);
     expect(await file()).toBe("outfit.zip");
+    }
   });
 });

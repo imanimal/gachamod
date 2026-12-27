@@ -1,5 +1,15 @@
 // Demo handlers for the MODTOOLS area's commands (lib/api/modtools.ts). Owner: MODTOOLS area.
 // Keys and options are made up from each mod's name, so every mod in the demo library has something to show.
+import aurora from "../../../crates/gacha-core/data/folders/aurora.json";
+import eous from "../../../crates/gacha-core/data/folders/eous.json";
+import fairy from "../../../crates/gacha-core/data/folders/fairy.json";
+import gmm from "../../../crates/gacha-core/data/folders/gmm.json";
+import imm from "../../../crates/gacha-core/data/folders/imm.json";
+import jasm from "../../../crates/gacha-core/data/folders/jasm.json";
+import moddeck from "../../../crates/gacha-core/data/folders/moddeck.json";
+import peaky from "../../../crates/gacha-core/data/folders/peaky.json";
+import silverium from "../../../crates/gacha-core/data/folders/silverium.json";
+import xxmm from "../../../crates/gacha-core/data/folders/xxmm.json";
 import { call, demoEmit, registerDemo } from "../tauri";
 import { demoBroughtIn, demoCount, demoDb, demoHas, demoId, demoNow, demoWait, versionPicks } from "./db";
 import { demoCrowd, demoHistory, demoNoteFix, demoPutAway, demoQuestion, demoRestored, demoRuns, demoVote, demoVotes, problemsAsked } from "./fixlog";
@@ -7,7 +17,7 @@ import { demoLog, onDemoReset, firstScenario, scenario } from "./scenario";
 import { demoChanged } from "./system";
 import type {
   Backup, ClashKey, ConflictGroup, DrawRef, ExportPlan, FixAll, FixInfo, FixerFile, FixerQuestion, FixerRequest, FixerRun, ModHealthRow, ExportRequest, HashHit, ImmInfo, NrmmInfo, ImportOptions, ImportResult, IniOutline, KeyBinding,
-  KeyClash, KeyEdit, KeyEntry, KeyLine, KeyTarget, ModEntry, ModInspect, ModKeys, ModProblems, OnScreenAll, OnScreenMod, PackFiles, PackPreview, PackPreviewMod, PreviewGame, PreviewProfile, ProblemFix, GoesOff, PackUndo, Profile,
+  FolderPlan, FolderRow, KeyClash, KeyEdit, KeyEntry, KeyLine, KeyTarget, ModEntry, ModInspect, ModKeys, ModProblems, OnScreenAll, OnScreenMod, PackFiles, PackPreview, PackPreviewMod, PreviewGame, PreviewProfile, ProblemFix, GoesOff, PackUndo, Profile,
   MergedInfo, ModMesh, NumpadMove, SplitResult, VarInfo, VarValue, ToolLink,
 } from "../api";
 import { queue } from "../api/online";
@@ -322,6 +332,27 @@ function demoPlan(r: PlanReq): ExportPlan {
   };
 }
 
+interface FolderNames { name: string; top?: string; none?: string; group?: string; flat?: boolean; any?: boolean; gamebanana?: boolean; games?: string[]; names?: Record<string, Record<string, string>> }
+/** The core's own tables, in the order pack/folders.rs has them. */
+const FOLDER_NAMES: Record<string, FolderNames> = { jasm, gmm, imm, moddeck, xxmm, eous, fairy, peaky, aurora, silverium };
+
+function demoFolders(r: ExportRequest): FolderPlan {
+  const part = demoNarrow(r)[0], to = r.to ? FOLDER_NAMES[r.to] : undefined;
+  const rows = new Map<string, FolderRow>();
+  for (const m of part?.mods ?? []) {
+    const c = m.character, theirs = to?.names?.[r.game]?.[c ?? ""];
+    const folder = to?.flat ? "" : c ? `${to?.top ? `${to.top}/` : ""}${to?.group ?? ""}${theirs ?? c}` : to ? to.none ?? "" : "Other";
+    const row = rows.get(`${folder}|${c}`) ?? { character: c, folder, sure: !c || !to || !!(theirs || to.flat || to.any || to.gamebanana), mods: [] };
+    row.mods.push(m.name);
+    rows.set(`${folder}|${c}`, row);
+  }
+  return {
+    managers: Object.entries(FOLDER_NAMES).filter(([, m]) => m.games?.includes(r.game) || m.names?.[r.game]).map(([id, m]) => ({ id, name: m.name })), mods: part?.mods.length ?? 0,
+    rows: [...rows.values()].sort((a, b) => Number(!a.character) - Number(!b.character) || a.folder.localeCompare(b.folder)),
+    size: (part?.mods ?? []).reduce((s, m) => s + sizeOf(m), 0), left: [],
+  };
+}
+
 /** The sample file the demo opens when nothing was saved at that path: a link list a friend sent. */
 function samplePack(many = 0): DemoPack {
   const lib = demoDb.stock.get("zzz") ?? modsOf("zzz");
@@ -364,10 +395,10 @@ function demoPackInspect(path: string): PackPreview {
       const inside = pack.files === "files" || (pack.files === "unlinked" && !link);
       mods.push({
         index: index++, game: part.game, name: m.name, character: m.character, relPath: m.relPath.replace(/(^|\/)DISABLED[ _-]*/gi, "$1"),
-        size: sizeOf(m), enabled: m.enabled,
+        size: inside ? sizeOf(m) : 0, enabled: m.enabled,
         existing: lib.find((l) => l.id === m.id || (link && l.source?.modId === link.modId))?.id ?? null,
         preview: m.preview ?? null,
-        how: inside ? "inside" : link ? "download" : "missing", gbModId: link?.modId ?? null, url: link?.url ?? null,
+        how: inside ? "inside" : link ? "download" : "missing", gbModId: link?.modId ?? null, fileId: link?.fileId ?? null, url: link?.url ?? null,
       });
     }
     part.profiles.forEach((name, i) => profiles.push({
@@ -381,7 +412,6 @@ function demoPackInspect(path: string): PackPreview {
     path, manifestOk: true, format: 2, game: pack.parts[0]?.game ?? "zzz", kind: pack.kind, title: pack.title, createdAt: demoNow() - 3600 * 5,
     mods, profile: profiles.length === 1 ? profiles[0]! : null, profiles, games,
     totalSize: inside.reduce((s, m) => s + m.size, 0),
-    downloadSize: mods.filter((m) => m.how === "download").reduce((s, m) => s + m.size, 0),
   };
 }
 
@@ -893,8 +923,15 @@ export function registerModtoolsDemo() {
       return f;
     },
     pack_plan: async ({ req }) => { await demoWait(200); return demoPlan(req as ExportRequest); },
+    pack_folders: async ({ req }) => { await demoWait(200); return demoFolders(req as ExportRequest); },
     pack_export: async ({ req }) => {
       const r = req as ExportRequest;
+      if (r.files === "zip" || r.files === "folder") {
+        const { size, mods } = demoFolders(r);
+        await fakeProgress(size, 2400);
+        if (stopPack) fail("cancelled", "Cancelled");
+        return { path: r.dest, size: Math.round(size * 0.8), mods, links: 0, inside: mods, profiles: 0 };
+      }
       const files: PackFiles = (r.files || "files") as PackFiles;
       const plan = demoPlan(r);
       if (!plan.mods) fail("invalid", "There are no mods to export. Pick at least one");

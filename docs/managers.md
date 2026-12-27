@@ -88,6 +88,27 @@ Never taken: accounts, keys and tokens, telemetry, a switch that shows adult mod
 A ReShade or OptiScaler switch stays off, since each needs the player's yes to its warning; paths and plugin switches in
 OptiScaler's file are set to `auto`, since they load other files.
 
+## Folder names for a ZIP or folder
+
+What a pack for another manager (`pack/folders.rs`) calls its folders. Read on 2026-12-27 in each manager's code; the tables are in
+`crates/gacha-core/data/folders/`, made by `work/build/tools/folder-names.py`, with the commit in `about`.
+
+| Manager | Games | A mod's place | Names from |
+| --- | --- | --- | --- |
+| JASM, JASM+ | GI, HSR, ZZZ, WW, EF | `character\<InternalName in small letters>\<mod>`, nobody's in `character\others` | `Assets/Games/*/characters.json`, `InternalName.cs`, `SkinManagerService.cs` |
+| GMM | GI, ZZZ, WW (its Star Rail list is empty) | `characters\<slug>\<mod>`, nobody's in `characters\characters-other` | `definitions/*.toml`, `main.rs` |
+| Eous Modify | ZZZ | `agents\<slug>\<mod>`, nobody's in `_uncategorized` | `definitions/zzz.toml`, `scanner/mod.rs` |
+| Fairy's Secret Folder | ZZZ | `<agent>\<mod>`, nobody's in `Unassigned` | `src/characters.json`, `src/types.ts` |
+| Integrated Mod Manager (jpbhatt21) | GI, HSR, ZZZ, WW, EF | `<GameBanana category>\<mod>`, nobody's in `Uncategorized` | It asks GameBanana for them, as gachamod does (`init.ts`, `filesys.ts`) |
+| ModDeck | HSR, ZZZ, WW, EF, SP, NTE | `<character>\<mod>`, nobody's in `Others` | `roster.json`, `roster.rs` (it knows a folder by any name in there) |
+| Aurora Launcher | SP, NTE | `AU GRP - <any name>\<mod>`, only mods with a `.pak` | `pages/modmanager.rs` |
+| Silverium | SP | `<mod>`: every folder in its library is one mod | `modManager.ts` |
+| XX Mod Manager | GI, HSR, ZZZ, WW | `<mod>` | `packages/core/src/ModLoader.ts` |
+| Peaky Mod Manager | ZZZ | `<mod>` | `src/main/domain/modLibrary.ts` |
+
+Without fixed names of their own, so the plain layout fits: Nahida Desktop, Integrated Mod Manager by uyujkk and Mod 管家 (any folder),
+HoyoModManagerGo and WuWa Mod Manager (names read from a website while they run). Silver Palace Mod Manager takes one mod at a time.
+
 ## In Mods, DISABLED: nothing more to read
 
 GIMI-MUI (jvill171/GIMI-MUI), XXMI Mods Manager by kxdekxde (renames inis to DISABLED), Mod Manager by Kalli0001 (WW, ZZZ),

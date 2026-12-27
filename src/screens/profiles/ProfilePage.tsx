@@ -645,7 +645,7 @@ function VersionsDialog({ game, p, onClose }: { game: GameId; p: Profile; onClos
                     </span>
                   </span>
                   <Button size="sm" icon="history" busy={going === v.id} progress={goingFill} disabled={going !== null && going !== v.id} onClick={() => void restore(v)}
-                    title={p.active ? tn(v.mods, "Puts {name} back to these {n} mod. It's on now, so mods turn on and off", "Puts {name} back to these {n} mods. It's on now, so mods turn on and off", { name: p.name })
+                    title={p.active ? tn(v.mods, "Puts {name} back to these {n} mod. The profile is on now, so mods turn on and off", "Puts {name} back to these {n} mods. The profile is on now, so mods turn on and off", { name: p.name })
                       : tn(v.mods, "Puts {name} back to these {n} mod", "Puts {name} back to these {n} mods", { name: p.name })}>
                     {t("Restore")}
                   </Button>

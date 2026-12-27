@@ -11,7 +11,7 @@ import { fixerFile, gbToolId, toolPage, type GbFile } from "./gamebanana";
 import { joins } from "./activity";
 import { linkToast, record, undo, useHistory, worked, type Entry } from "./history";
 import { jsonPref, pref } from "./prefs";
-import { currentRoute, emitApp, go, onApp } from "./store";
+import { currentGame, currentRoute, emitApp, goIn, onApp } from "./store";
 import { viewMod } from "./toastGo";
 import { timeAgo } from "../ui/kit";
 import { stops, t, tb, tn } from "./i18n";
@@ -57,7 +57,7 @@ export const onlyWrong = (h: Pick<ModHealth, "wrong" | "swaps"> | undefined) => 
 export const fixerName = (tool: string) => tool.replace(/\s*\(.*$/, "").replace(/[\s!.?]+$/, "") || tool;
 const short = fixerName;
 /** What a mod most likely needs when a fixer didn't repair it. */
-const NEEDS = t("It likely needs an update from the author, or a fix posted for this mod");
+const NEEDS = t("The mod likely needs an update from the author, or a posted fix");
 
 /** The fix button's words. Nothing is promised, a fix nobody checked is only a possible one, and after a run that
  *  didn't help it is a retry. `busy`: the mod is being fixed now. */
@@ -294,9 +294,10 @@ export function recordFixes(game: GameId, label: string, brief: string | undefin
   return record({ label, brief, undo: flip, redo: flip }, true);
 }
 
-export const VIEW_FIXES = { label: t("View problems"), run: () => go({ view: "library", tab: "problems", section: "fixes" }) };
+/** Of `game`: a fix can take minutes, and the player may look at another game by the time its message comes. */
+export const viewFixes = (game: GameId) => ({ label: t("View problems"), run: () => goIn(game, { view: "library", tab: "problems", section: "fixes" }) });
 /** Where every fix that was made is listed, with its Undo. */
-export const VIEW_MADE = { label: t("View history"), run: () => go({ view: "library", tab: "problems", section: "history" }) };
+export const viewMade = (game: GameId) => ({ label: t("View history"), run: () => goIn(game, { view: "library", tab: "problems", section: "history" }) });
 
 /** Why a fix run left mods alone, each reason once ("The mod's folder isn't there any more"). Only a single mod's
  *  toast shows it, so it names no mods. */
@@ -436,7 +437,7 @@ export async function fixMods(game: GameId, asked: string[], byHand = asked.leng
   const lines: string[] = [];
   // no way to where the user is already: Mods > Problems, or the details of the one mod
   const at = currentRoute();
-  let view: { label: string; run: () => void } | undefined = at.view === "library" && at.tab === "problems" ? undefined : fixedN && !stillN ? VIEW_MADE : VIEW_FIXES;
+  let view: { label: string; run: () => void } | undefined = at.view === "library" && at.tab === "problems" && currentGame()?.id === game ? undefined : (fixedN && !stillN ? viewMade : viewFixes)(game);
   if (ids.length === 1) {
     const id = ids[0]!;
     const c = out.changed.find((x) => x.b.modId === id), left = leftIn(game, id);
@@ -451,7 +452,7 @@ export async function fixMods(game: GameId, asked: string[], byHand = asked.leng
       lines.push(t("{note}. {needs}", { note: did, needs: NEEDS }));
     }
     lines.push(...out.notes, ...extra, ...errors);
-    view = (!tool && fixedN && seeLeft(id, left)) || viewMod(game, id);
+    view = (!tool && fixedN && seeLeft(game, id, left)) || viewMod(game, id);
   } else {
     if (checkError && changed.length) {
       lines.push(t("Changed {mods}, but couldn't check them after: {error}", { mods: oxford(changed.map((c) => c.name), 4), error: checkError }));
@@ -594,7 +595,7 @@ export async function removeFixer(game: GameId, f: FixerFile): Promise<void> {
     await fixersApi.remove(game, f.fileId);
     fixerLists.set(game, (fixerLists.get(game) ?? []).filter((x) => x.fileId !== f.fileId));
     notify();
-    toast(t("Deleted {tool}. It's downloaded again when a mod needs it", { tool: f.tool }));
+    toast(t("Deleted {tool}. gachamod downloads it again when a mod needs it", { tool: f.tool }));
   } catch (e) {
     toast(errorText(e), true);
   } finally {
@@ -729,7 +730,7 @@ async function runFixers(game: GameId, rows: Array<{ modId: string; tool: ToolLi
     out.untouched++;
     // notes show only in a single mod's toast, so they name neither the mod nor the fixer
     out.notes.push(r.stopped
-      ? t("The fixer was still running after 2 minutes, so gachamod stopped it. It changed no files")
+      ? t("The fixer was still running after 2 minutes, so gachamod stopped it. No files changed")
       // a fixer the player picked for a mod nothing is known about says nothing about what the mod needs
       : healthNow(game).has(r.modId) ? t("{note}. {needs}", { note: t("The fixer changed no files in the mod"), needs: NEEDS }) : t("The fixer changed no files in the mod"));
   }

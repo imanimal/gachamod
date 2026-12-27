@@ -260,6 +260,8 @@ const stopGame = (game: GameState) => ending(game, async () => {
   stays.set(game.id, window.setTimeout(() => { stays.delete(game.id); changed(); }, STAYS_MS));
   return false;
 });
+/** Close a running game from a message: the way Stop does, or at once when it hangs. */
+export const closeGame = (game: GameState) => { const now = doingNow(game); if (now === "running" || now === "hung") press(game, now); };
 /** Close the game the way Stop does, then start it. One that asks the player something first starts once it has closed. */
 async function restart(id: GameId, vanilla = false) {
   const g = allGames().find((x) => x.id === id);
@@ -363,7 +365,7 @@ export function PlayButton({ big = false }: { big?: boolean }) {
   const without = isRunning ? runningOf(game)?.without ?? null : null;
   const tip = hangs ? (game.hung ? t("{game} isn't responding. This ends it at once", { game: name }) : t("{game} is still open and may be asking you something. This ends it at once", { game: name })) : isRunning && ranMs >= 4 * 3600_000 ? tn(Math.floor(ranMs / 3600_000), "Running for {n} hour. Maybe drink some water", "Running for {n} hours. Maybe drink some water")
     : isRunning ? (without ? t("{game} is running without mods ({time})", { game: name, time: elapsed(ranMs) }) : t("{game} is running ({time})", { game: name, time: elapsed(ranMs) }))
-    : update !== null ? t("{game} is updating first. It starts by itself after that", { game: name })
+    : update !== null ? t("{game} is updating first and starts by itself after that", { game: name })
     // Home's big button shows HOLD.game under it, so the tip doesn't repeat it
     : isStarting && (big || !slow) ? t("Starting {game} ({time})", { game: name, time: elapsed(waitMs) })
     : slow ? t("Starting {game} ({time}). {hold}", { game: name, time: elapsed(waitMs), hold: HOLD.game })

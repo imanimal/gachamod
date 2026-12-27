@@ -213,6 +213,13 @@ pub async fn pack_plan(st: State<'_, AppState>, req: ExportRequest) -> Result<Ex
     blocking(move || pack::plan(&db.lock().unwrap(), &req)).await
 }
 
+/// The folders a .zip or folder of these mods would have, named for one manager.
+#[tauri::command]
+pub async fn pack_folders(st: State<'_, AppState>, req: ExportRequest) -> Result<pack::folders::FolderPlan> {
+    let db = st.db.clone();
+    blocking(move || pack::folders::plan_folders(&db.lock().unwrap(), &req)).await
+}
+
 /// Progress goes out as the event "pack-progress" `{ done, total }` (bytes).
 #[tauri::command]
 pub async fn pack_export(app: tauri::AppHandle, st: State<'_, AppState>, req: ExportRequest) -> Result<ExportResult> {
@@ -231,11 +238,11 @@ pub async fn pack_inspect(st: State<'_, AppState>, path: String) -> Result<PackP
 #[tauri::command]
 pub fn pack_stop() { pack::stop(); }
 
-/// Put a .gmod file on the clipboard, to paste it in a chat or a folder.
+/// Put a .gmod or .zip file on the clipboard, to paste it in a chat or a folder.
 #[tauri::command]
 pub async fn pack_copy(app: tauri::AppHandle, path: String) -> Result<()> {
     let p = std::path::PathBuf::from(&path);
-    if !path.to_lowercase().ends_with(&format!(".{}", pack::EXTENSION)) || !p.is_file() { return Err(gacha_core::Error::Invalid("That file isn't there any more".into())); }
+    if ![pack::EXTENSION, "zip"].iter().any(|x| path.to_lowercase().ends_with(&format!(".{x}"))) || !p.is_file() { return Err(gacha_core::Error::Invalid("That file isn't there any more".into())); }
     crate::drag::copy_files(&app, vec![p]).await
 }
 

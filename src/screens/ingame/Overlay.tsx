@@ -14,7 +14,7 @@
 // page is a route. A page only the app has (Settings) opens in gachamod's own window.
 // In a browser, #overlay shows it with the demo data. Owner: INGAME area.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { app as appApi, errorText, games as gamesApi, hotkeys, library, queue, settings, skinMenu, switcher, type GameId, type GameState, type LiveInfo, type ModEntry, type ModKeyList } from "../../lib/api";
+import { app as appApi, errorText, games as gamesApi, hotkeys, library, settings, skinMenu, switcher, type GameId, type GameState, type LiveInfo, type ModEntry, type ModKeyList } from "../../lib/api";
 import { installGamepad, moveFocus } from "../../lib/gamepad";
 import { padFresh, usePadHints, type PadKeys as PadButtons } from "../../lib/pad";
 import { installUndoKeys, record } from "../../lib/history";
@@ -28,9 +28,12 @@ import { CodeAskHost } from "../library/CodeAsk";
 import { FeedbackHost } from "../settings/Feedback";
 import { MOD_CARD, problemsRoute } from "../library/problemsPlace";
 import { stops, sentences, t, tb, tn } from "../../lib/i18n";
+import { oxford } from "../../lib/notes";
 import "../../lib/places";
 import { pref } from "../../lib/prefs";
 import { useAdult } from "../../lib/adult";
+import { sayDownload } from "../downloads/nextStep";
+import { sayGameNews } from "../home/gameNews";
 import { sayInstall, sayOthers } from "../library/installSays";
 import { briefNotes } from "../library/data";
 import { modAdult } from "../library/Preview";
@@ -147,9 +150,9 @@ export function Overlay() {
       // what the backend says. A mod downloaded here, or with gachamod's own window closed, is this window's: it goes on and into the
       // game from here, with the message that window would show. What that window downloaded only shows
       held(appApi.onToast((p) => {
+        if (p.news) { sayGameNews(p.text, p.news); return; }
         if (p.menu ? sayInstall(p) : p.open && !p.bad) { if (!p.menu) sayOthers(p); return; }
-        const f = p.failed;
-        toast(p.text, !!p.bad, f ? { label: t("Retry"), run: () => { queue.retry(f.item).catch((e) => toast(errorText(e), true)); } } : undefined);
+        sayDownload(p);
       })),
       installUndoKeys(),
       // which games run, and how: what an install still needs goes by it (lib/reload.ts)
@@ -628,8 +631,9 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
     return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("mouseup", onMouse); offPad(); };
   }, [game, leave, close, setTab]);
 
-  /** `waits`: the change needs the game's reload, which `reload` tells more about. */
-  const say = (text: string, bad = false, waits = false) => setNote({ text, bad, waits });
+  /** `waits`: the change needs the game's reload, which `reload` tells more about. What a press did takes the place of the pressed
+   *  tile's own line, which comes back with the next pointing. */
+  const say = (text: string, bad = false, waits = false) => { setHint(null); setNote({ text, bad, waits }); };
 
   // The menu shows what the player wants from the click on, and `wishes` brings the game there (wishes.ts).
   /** What each character showed before the first of the clicks under way, for one step back. */
@@ -718,17 +722,16 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
    *  `keep` (Shift) keeps them on. */
   const turn = (m: ModEntry, on: boolean, keep = false, at = m.id) => change(m, { on, alone: on && !!m.character && !keep }, at, async () => {
     const ch = await noted({ game, kind: "skin", modId: m.id }, `${m.name} ${on ? "on" : "off"}`, () => library.setEnabled(game, [m.id], on, on && m.character ? !keep : undefined), (x) => [`${x.changed.length} mods changed`, ...x.notes].join(", "));
-    const off = ch.changed.filter((x) => x.id !== m.id && !x.enabled).length;
+    const off = on ? ch.changed.filter((x) => x.id !== m.id && !x.enabled).map((x) => x.name) : [];
+    const isNow = off.length ? t("{name} is on, and {mods} went off.", { name: m.name, mods: oxford(off, 3) }) : on ? t("{name} is on.", { name: m.name }) : t("{name} is off.", { name: m.name });
     const p = { name: m.name, character: m.character ?? "" };
     // what isn't on a character isn't drawn again by itself there (gacha-core paks/anomaly.rs)
     const late = game === "nte" && on && !m.character;
     // and textures that only the game's own materials use stay until then
     const left = itself && !atStart && !late ? briefNotes(ch.notes).map((n) => t("{note}.", { note: tb(n) })) : [];
     // something to read, so the menu stays
-    if (left.length) return () => { end.current.stays = true; say(sentences([on ? t("{name} is on.", p) : t("{name} is off.", p), ...left])); };
-    return () => atStart ? say(on ? t("{name} shows the next time the game starts.", p) : t("{name} goes the next time the game starts.", p)) : late ? say(sentences([t("{name} is on.", p), t("Mods for menus, sounds or texts can need a new start of the game to show.")])) : say(!on ? t("{name} is off.", p) : keep && m.character ? t("{name} is on, next to {character}'s other mods.", p)
-      : off ? tn(off, "{name} is on, and another mod of {character} went off.", "{name} is on, and {n} other mods of {character} went off.", p)
-      : t("{name} is on.", p), false, !itself);
+    if (left.length) return () => { end.current.stays = true; say(sentences([isNow, ...left])); };
+    return () => atStart ? say(on ? t("{name} shows the next time the game starts.", p) : t("{name} goes the next time the game starts.", p)) : late ? say(sentences([t("{name} is on.", p), t("Mods for menus, sounds or texts can need a new start of the game to show.")])) : say(on && keep && m.character ? t("{name} is on, next to {character}'s other mods.", p) : isNow, false, !itself);
   });
 
   /** Shift on a live skin that isn't showing: it leaves in-game switching and goes on next to the one showing. */
@@ -823,7 +826,7 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
     m.hasKeys && { label: t("Show keys"), icon: "keyboard", onClick: () => keysOf(m) },
     !!togglesOf(m.id) && { label: t("Reset toggles"), icon: "undo", title: t("Every toggle back to how the mod starts"), onClick: () => void reset([togglesOf(m.id)!]) },
     "-",
-    !!m.source?.modId && { label: t("GameBanana page"), icon: "browse", onClick: () => openGbMod(m.source!.modId) },
+    !!m.source?.modId && { label: t("Open mod page"), icon: "browse", onClick: () => openGbMod(m.source!.modId) },
     { label: t("Open in gachamod"), icon: "expand", onClick: () => inApp({ view: "library", modId: m.id }) },
   ];
   /** The control the ring is on: the last one pressed, or the skin the backend still holds. */
@@ -1033,7 +1036,7 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
                       const m = x;
                       return (
                         <Tile key={m.id} i={i} state={stateOf(who, m.id, m.enabled)} ring={ringAt === m.id} check shift={!m.enabled && !!m.character} name={m.name} preview={m.preview} thumb={m.thumb} view={adult(modAdult(m))}
-                          still={stillOn(m)} trouble={troubleOf(m.id)} onHint={tipFor(who.name, false, null, troubleOf(m.id))} notIn={m.enabled && notIn.has(m.id)} coming={m.enabled && coming.has(m.id)} wait={stateOf(who, m.id, m.enabled) === "wait"} outfit={tileOutfit(m)} title={m.enabled && notIn.has(m.id) ? t("The game can't load {name} while it runs. It only works with switching skins turned off (Settings, In game)", { name: m.name }) : m.enabled && coming.has(m.id) ? t("The game is loading {name}", { name: m.name }) : stillOn(m) ? t("Off, but the game shows it until it reloads mods ({key})", { key: reloadKeyOf(game) }) : m.enabled ? t("{name} is on. Click to turn it off", { name: m.name })
+                          still={stillOn(m)} trouble={troubleOf(m.id)} onHint={tipFor(who.name, false, null, troubleOf(m.id))} notIn={m.enabled && notIn.has(m.id)} coming={m.enabled && coming.has(m.id)} wait={stateOf(who, m.id, m.enabled) === "wait"} outfit={tileOutfit(m)} title={m.enabled && notIn.has(m.id) ? t("The game can't load {name} while it runs. The mod only works with switching skins turned off (Settings, In game)", { name: m.name }) : m.enabled && coming.has(m.id) ? t("The game is loading {name}", { name: m.name }) : stillOn(m) ? t("Off, but the game shows it until it reloads mods ({key})", { key: reloadKeyOf(game) }) : m.enabled ? t("{name} is on. Click to turn it off", { name: m.name })
                             : m.character ? t("Turn on {name} and {character}'s other mods off. Shift+click keeps them on", { name: m.name, character: m.character })
                             : t("{name} is off. Click to turn it on", { name: m.name })}
                           onPick={(shift) => void turn(m, !m.enabled, shift)} onMore={() => setDetail({ mod: m })} menu={() => modMenu(m)} />

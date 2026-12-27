@@ -75,9 +75,9 @@ function subModItem(game: GameId, mod: ModEntry): MenuEntry {
     return { label: p ? t("Unlink from {mod}", { mod: p.name }) : t("Unlink from the mod"), icon: "link",
       title: t("Make it a separate mod again"), onClick: () => void setParent(game, mod, "", all) };
   }
-  if (all.some((m) => m.parent === mod.id)) return { label: t("Make sub-mod of"), icon: "link", disabled: true, title: t("It already has sub-mods") };
+  if (all.some((m) => m.parent === mod.id)) return { label: t("Make sub-mod of"), icon: "link", disabled: true, title: t("This mod already has sub-mods") };
   return { label: t("Make sub-mod of"), icon: "link",
-    title: t("For an add-on to another mod, like a hair recolour for one outfit. It turns on and off with that mod"),
+    title: t("For an add-on to another mod, like a hair recolour for one outfit. Turns on and off with that mod"),
     onClick: () => askLib({ kind: "parent", game, mod }) };
 }
 
@@ -119,7 +119,7 @@ export function profileItems(game: GameId, list: ModEntry[]): MenuEntry[] {
     const all = list.every(inIt);
     const one = list.length === 1, profile = p.name;
     const title = all ? (one ? t("Take it out of {profile}", { profile }) : t("Take them out of {profile}", { profile }))
-      : p.active ? (one ? t("Add it to {profile}. It's the profile in use, so this turns the mod on", { profile }) : t("Add them to {profile}. It's the profile in use, so this turns them on", { profile }))
+      : p.active ? (one ? t("Add it to {profile}, the profile in use, so this turns the mod on", { profile }) : t("Add them to {profile}, the profile in use, so this turns them on", { profile }))
       : one ? t("Add it to {profile}", { profile }) : t("Add them to {profile}", { profile });
     return {
       label: p.name, checked: all, title,
@@ -215,7 +215,7 @@ registerMenu("mod", ({ game, mod, selection }) => {
       !many && { label: t("Open folder"), icon: "folder", onClick: () => openFolder(mod) },
       !many && mod.source && { label: t("Open mod page"), icon: "browse", onClick: () => openModPage(mod) },
       !many && mod.source && { label: t("Open on GameBanana"), icon: "external", onClick: () => openOnGb(mod) },
-      !many && mod.source && { label: t("Remove the GameBanana link"), icon: "x", title: t("For a mod linked to the wrong page. It gets no updates from there any more"), onClick: () => void unlinkPage(game, mod) },
+      !many && mod.source && { label: t("Remove the GameBanana link"), icon: "x", title: t("For a mod linked to the wrong page. The mod gets no updates from there any more"), onClick: () => void unlinkPage(game, mod) },
       fetching > 0 && { label: t("Show in Downloads"), icon: "downloads", title: tn(fetching, "Getting {n} new version", "Getting {n} new versions"), onClick: () => go("downloads") },
       fromGb.length > 0 && { label: t("Check for updates"), icon: "update", onClick: () => void checkForUpdates(game, fromGb) },
       many && { label: t("Combine into one mod"), icon: "layers", title: t("One mod with each of these as a part you can turn on or off in the mod's details. For mods that came in the same download"), onClick: () => void combineMods(game, list) },

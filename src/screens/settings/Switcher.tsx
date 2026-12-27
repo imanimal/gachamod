@@ -2,7 +2,7 @@
 // (gacha-core paks.rs): Silverium in Silver Palace, without a warning, and Anomaly in Neverness to Everness, with one plain line about
 // what it is (owner, 2026-12-24). Owner: SETTINGS area.
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Toggle } from "../../ui/kit";
+import { Button, Toggle } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { toast } from "../../ui/toast";
 import { errorText, games, shell, switcher, type GameState, type SwitcherStatus } from "../../lib/api";
@@ -12,6 +12,7 @@ import { sentences, t } from "../../lib/i18n";
 import { refreshGames } from "../../lib/store";
 import { reloadLive, useLive } from "../ingame/data";
 import { MenuKeyFields } from "../ingame/MenuKeyFields";
+import { restartWithMods } from "../home/PlayButton";
 import { AdminRow } from "./Feedback";
 import { SetRow } from "./parts";
 
@@ -46,10 +47,11 @@ export function Switcher({ game }: { game: GameState }) {
         <SetRow id="set-switcher" label={t("Switch skins while the game runs")}
           hint={part !== null ? t("Loading the files, {pct}%", { pct: Math.round(part * 100) }) : st?.on
             ? st.live ? t("Works in the running game. A mod you turn on or off changes at once.")
-              : st.running ? t("Not working in the running game. Close it and press Play here.")
+              : st.running ? t("Not working in the running game.")
               : t("Works from the next time you press Play.")
             : st?.unfit ? t("Anomaly didn't work with this version of the game, so your mods load when the game starts. Turn this on to try again.")
             : t("{game} only reads mods when it starts. This lets them switch in the running game.", { game: name })}>
+          {!!st?.on && st.running && !st.live && <Button size="sm" icon="refresh" onClick={() => void restartWithMods(id)}>{t("Close it and play")}</Button>}
           <Toggle checked={!!st?.on || part !== null} disabled={!st || st.running} title={st?.running ? t("Close the game first") : undefined} onChange={(v) => void flip(v)} />
         </SetRow>
       </div>

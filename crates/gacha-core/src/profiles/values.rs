@@ -164,6 +164,21 @@ pub(super) fn put(db: &Db, profile: i64, mod_id: &str, vals: &[VarValue]) -> Res
     Ok(())
 }
 
+/// Options that `from` has a value for and `to` never had one for (nobody had touched them while it was in use) are what the mod starts
+/// with in `to`. Else it would go on with the ones of `from`.
+pub(super) fn first_time(db: &Db, game: &str, from: i64, to: i64) -> Result<()> {
+    let has = profile_vars(db, to)?;
+    for (id, vals) in profile_vars(db, from)? {
+        let new: Vec<VarValue> = vals.into_iter().filter(|v| !has.get(&id).is_some_and(|h| h.iter().any(|h| same_var(h, v)))).collect();
+        if new.is_empty() { continue; }
+        let Ok(m) = library::get(db, game, &id) else { continue };
+        let starts = ini::starts_of(std::path::Path::new(&m.path));
+        let own: Vec<VarValue> = new.into_iter().filter_map(|v| Some(VarValue { value: starts.get(&(v.ini.to_lowercase(), v.var.to_lowercase()))?.clone(), ..v })).collect();
+        put(db, to, &id, &own)?;
+    }
+    Ok(())
+}
+
 /// The waiting values of the profile in use, with what was set since in the game (its saves) on top.
 pub(super) fn with_news(db: &Db, id: i64, game: &str) -> Result<HashMap<String, Vec<VarValue>>> {
     // it may put values into this profile, so before its values are read

@@ -196,7 +196,7 @@ function Start({ setup, info, hasGroup, game }: { setup: CheckSetup; info: LiveI
     try { if (info && !info.allowed && !(await setTester(true))) return; await setAll(game.id, true); } finally { setBusy(false); }
   };
   return <>
-    <p>{t("I can't test the in-game menu in every game myself. This walks you through trying it in {game} while you play, one step at a time, then sends me what worked and what didn't. It takes about ten minutes, and you can skip any step.", { game: name })}</p>
+    <p>{t("I can't test the in-game menu in every game myself. This walks you through trying it in {game} while you play, one step at a time, then sends me what worked and what didn't. Takes about ten minutes, and you can skip any step.", { game: name })}</p>
     <Facts setup={setup} />
     {!setup.running && (
       <div className="check-need">

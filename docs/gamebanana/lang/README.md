@@ -97,7 +97,7 @@ When you're done: `node docs/gamebanana/build.mjs` lists what's missing, too lon
 | has3d | 3D preview | 60 / 36 | feature list: a few words, no period |
 | hasUndo | Ctrl+Z takes back almost anything | 60 / 36 | feature list: a few words, no period |
 | hasSpace | Finds duplicates and mods you never use | 60 / 36 | feature list: a few words, no period |
-| hasShare | Your library in one file, for a friend | 60 / 36 | feature list: a few words, no period |
+| hasShare | Share your mods in one file, or as a ZIP for other managers | 60 / 36 | feature list: a few words, no period |
 | inBroken | When a mod breaks | 32 / 20 | a group in the feature list |
 | hasFind | Shows which mods a patch broke | 60 / 36 | feature list: a few words, no period |
 | hasFix | Fixes what can be fixed, and keeps a backup | 60 / 36 | feature list: a few words, no period |

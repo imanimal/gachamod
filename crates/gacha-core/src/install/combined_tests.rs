@@ -634,3 +634,64 @@ fn an_update_cut_short_is_finished_or_taken_back() {
         }
     }
 }
+
+/// "Update" handed a file of the page that is only an extra: the mod stays, and the extra goes in beside it.
+#[test]
+fn a_file_with_none_of_the_mods_parts_never_takes_its_place() {
+    let pc = Pc::new("onlyapart");
+    let body = [("Fox/Fox.ini", skin("Fox", "aaaa0001", "coat")), ("Fox/Fox.ib", "i".repeat(9000)), ("Fox/1.dds", "d".into())];
+    let body: Vec<(&str, &str)> = body.iter().map(|(p, t)| (*p, t.as_str())).collect();
+    let id = pc.get("Fox", 7, 1, &body);
+    let update = |file: u64, name: &str, files: &[(&str, &str)]| {
+        let mut meta = InstallMeta { replaces: Some(id.clone()), ..Pc::meta("Fox", 7, file) };
+        meta.source.as_mut().unwrap().file_name = Some(name.into());
+        pc.place(&meta, files, &[])
+    };
+    let icons = [("Icon/Icons.ini", "[TextureOverrideA]\nhash = 24d78191\nthis = ResourceA\n[ResourceA]\nfilename = 24d78191.dds\n"), ("Icon/24d78191.dds", "p")];
+    let one_ini = [("Art.ini", "[ShaderOverride Art]\nhash = 892fed88d6c0149f\nchecktextureoverride = ps-t1\n")];
+    // names like "1.dds" are in every mod
+    let glow = [("glow/1.ini", "[TextureOverrideHair]\nhash = 53cdac6c\nrun = CommandListSkinTexture\n[TextureOverride1]\nhash = 5f107420\nthis = Resource1\n[Resource1]\nfilename = 1.dds\n"), ("glow/1.dds", "p")];
+    let sword = skin("Sword", "bbbb0002", "glow");
+    let weapon = [("Sword/Sword.ini", sword.as_str()), ("Sword/Sword.ib", "i")];
+    for (file, name, files) in [(2, "icon.rar", &icons[..]), (3, "art.zip", &one_ini[..]), (4, "glow.rar", &glow[..]), (5, "sword.zip", &weapon[..])] {
+        let o = update(file, name, files);
+        assert!(o.beside && o.installed.len() == 1 && o.installed[0].id != id, "{name}: {:?}", o.notes);
+        assert!(o.notes.iter().any(|n| n == "Fox stays as it was, because this file has none of the mod's parts"), "{name}: {:?}", o.notes);
+        assert!(pc.scan().iter().find(|m| m.id == id).is_some_and(|m| Path::new(&m.path).join("Fox.ib").is_file()), "{name}");
+    }
+    // a new version still takes its place: by its mesh after new names, by its files after a game update changed every hash
+    let (v2, v3) = (skin("Kitsune", "aaaa0001", "coat"), skin("Fox", "cccc0003", "coat"));
+    for (file, files) in [(6, vec![("K/K.ini", v2.as_str()), ("K/Kitsune.ib", "i")]), (8, vec![("Fox/Fox.ini", v2.as_str()), ("Fox/Fox.ib", "i"), ("Fox/Kitsune.ib", "i")]), (9, vec![("Fox/Fox.ini", v3.as_str()), ("Fox/Fox.ib", "i")])] {
+        let o = update(file, "fox_new.zip", &files);
+        assert!(!o.beside && o.installed[0].id == id, "{file}: {:?}", o.notes);
+    }
+}
+
+/// One page with the usual look and the official outfit, as a player gets them: both are on, share the face and the keys, and never show
+/// at once. Two for the same look are a conflict as ever.
+#[test]
+fn two_looks_of_a_character_are_no_conflict() { for pages in [[9, 9, 9], [9, 10, 11]] { two_looks(pages); } }
+
+fn two_looks(pages: [u64; 3]) {
+    let pc = Pc::new("twolooks");
+    let ini = |hashes: &[&str]| {
+        let bodies: String = hashes.iter().enumerate().map(|(i, h)| format!("[TextureOverrideBody{i}]\nhash = {h}\nib = ResourceB\ndrawindexed = auto\n$active = 1\n")).collect();
+        format!("[Constants]\nglobal persist $top = 0\nglobal $active = 0\n[Present]\npost $active = 0\n[KeyTop]\ncondition = $active == 1\nkey = alt VK_DOWN\ntype = cycle\n$top = 0,1\n{bodies}[TextureOverrideFace]\nhash = 507384ea\nps-t0 = ResourceF\n[ResourceB]\nfilename = b.ib\n[ResourceF]\nfilename = f.dds\n")
+    };
+    let get = |name: &str, file: u64, hashes: &[&str]| {
+        let meta = InstallMeta { character: Some("Yuzuha Ukinami".into()), ..Pc::meta(name, pages[file as usize - 1], file) };
+        pc.place(&meta, &[("m.ini", ini(hashes).as_str()), ("b.ib", "i"), ("f.dds", "d")], &[]).installed.remove(0).id
+    };
+    let (usual, outfit, other) = (get("Usual", 1, &["5144c409", "73757570"]), get("Outfit", 2, &["a8de520e", "b298482d"]), get("Other", 3, &["5144c409"]));
+    let state = |on: &[&String]| {
+        library::set_enabled_with(&pc.d(), "zzz", &[usual.clone(), outfit.clone(), other.clone()], false, Some(false)).unwrap();
+        library::set_enabled_with(&pc.d(), "zzz", &on.iter().map(|s| s.to_string()).collect::<Vec<_>>(), true, Some(false)).unwrap();
+        let counts = |l: Vec<ModEntry>| on.iter().map(|id| l.iter().find(|m| m.id == **id).unwrap().conflicts).collect::<Vec<_>>();
+        let now = counts(library::list(&pc.d(), "zzz").unwrap());
+        assert_eq!(counts(pc.scan()), now, "the scan says the same");
+        assert_eq!(crate::ini::conflicts(&pc.d(), "zzz").unwrap().len() as u32, now[0], "Problems says the same");
+        (now, on.iter().map(|id| crate::ini::inspect(&pc.d(), "zzz", id).unwrap().conflicts.len()).collect::<Vec<_>>(), crate::keys::clashes(&pc.d(), "zzz").unwrap().len())
+    };
+    assert_eq!(state(&[&usual, &outfit]), (vec![0, 0], vec![0, 0], 0));
+    assert_eq!(state(&[&usual, &other]), (vec![1, 1], vec![1, 1], 1), "two for the usual look");
+}

@@ -118,7 +118,7 @@ export function LaunchSections() {
   }
   const picker = list.length > 1 && (
     <span>
-      <Select title={t("Game whose options these are. It follows the game picked in the sidebar")} value={game.id} onChange={(v) => setPick(v)} options={list.map((g) => ({ value: g.id, label: gameName(g) }))} />
+      <Select title={t("Game whose options these are. Follows the game picked in the sidebar")} value={game.id} onChange={(v) => setPick(v)} options={list.map((g) => ({ value: g.id, label: gameName(g) }))} />
     </span>
   );
   // a fresh form per game, so one game's edit can't land on another
@@ -320,7 +320,7 @@ function LaunchPanel({ game, l, picker }: { game: GameState; l: Launch; picker: 
             onChange={(v) => update({ customExe: v || null })} disabled={!!lock("customExe")} hint={lock("customExe")} />
         )}
         <Select label={t("Priority")} value={cfg.processPriority || "NORMAL"} onChange={(v) => update({ processPriority: v })} disabled={!!cfg.locked.processPriority}
-          options={PRIORITIES.map((p) => ({ value: p, label: PRIORITY_LABEL[p] ?? p }))} hint={lock("processPriority") ?? t("Which programs Windows runs first when the CPU is busy. It doesn't raise FPS. Normal is best: High and Realtime can make sound, input, and other apps stutter")} />
+          options={PRIORITIES.map((p) => ({ value: p, label: PRIORITY_LABEL[p] ?? p }))} hint={lock("processPriority") ?? t("Which programs Windows runs first when the CPU is busy. Doesn't raise FPS. Normal is best: High and Realtime can make sound, input, and other apps stutter")} />
         <Select label={t("Window")} value={cfg.windowMode || "BORDERLESS"} onChange={(v) => update({ windowMode: v })}
           options={WINDOW_MODES} hint={lock("windowMode")} disabled={!!cfg.locked.windowMode} />
       </div>

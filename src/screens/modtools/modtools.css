@@ -75,7 +75,17 @@
 .pack-says p { margin: 0; }
 .pack-files { display: flex; flex-direction: column; gap: var(--s-1); }
 .pack-files .hint { margin: 0; }
+.pack-files .field + .field-l { margin-top: var(--s-2); }
 .pack-big { color: var(--warn); }
+/* gachamod's name for a character, the folder it becomes, how many mods */
+.pack-folders { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.5fr) auto; align-content: start; column-gap: var(--s-2);
+  list-style: none; margin: 0 0 var(--s-1); padding: 0; max-height: 13rem; overflow: auto; scrollbar-gutter: stable; }
+.pack-size { margin: 0; }
+.pack-folders[aria-busy] { opacity: .55; }
+.pack-folders li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; padding: var(--s-1) var(--s-2); }
+.pack-folders .hint { justify-self: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pack-from, .pack-to { min-width: 0; overflow-wrap: anywhere; }
+.pack-to { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); font-weight: 600; }
 .pack-skip { display: flex; align-items: center; gap: var(--s-2); margin: 0; color: var(--warn); }
 .pack-game { padding: var(--s-2) var(--s-2) .1rem; }
 .pack-game:first-child { padding-top: 0; }

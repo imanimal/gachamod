@@ -2,7 +2,7 @@
 // (blocked mods, Mods for adults) stays hidden here. Owner: BROWSE area.
 import { installs, isPackFile, library, queue, type Candidate, type GameState, type ModEntry, type QueueItem, type QueueSnapshot } from "../lib/api";
 import { adultView } from "../lib/adult";
-import { bestFile, characterList, listMods, modPage, parseGbLink, queueLatest, queueModFile, type GbCard, type GbFile, type GbMod, type GbSort } from "../lib/gamebanana";
+import { bestFile, characterList, listMods, modPage, parseGbLink, queueLatest, queueModFile, updateFile, type GbCard, type GbFile, type GbMod, type GbSort } from "../lib/gamebanana";
 import { editionsOf } from "../lib/editions";
 import { linkGame, toolIdFromLink } from "../lib/gbLinks";
 import { fineModsPref, nsfwPref, ratingChoicesPref } from "../lib/prefs";
@@ -189,11 +189,12 @@ async function add(c: Ctx, asked: string): Promise<{ g: GameState; rows: number[
   const several = wanted ? [] : editionsOf(mod);
   if (several.length > 1) throw new No(`${mod.name} comes in ${several.length} editions. Pick one with --file:\n${several.map((e) => `${e.file.id}: ${e.name}. ${e.about}`).join("\n")}`, "arguments");
   const mine = (await library.list(g.id)).filter((m) => m.source?.site === "gamebanana" && m.source.modId === mod.id);
-  const same = wanted ? mine.find((m) => m.source!.fileId === file.id) : mine.find((m) => !m.updateAvailable) ?? undefined, old = mine.find((m) => m.updateAvailable);
+  const old = mine.find((m) => m.updateAvailable && updateFile(mod, m, mine)), same = wanted ? mine.find((m) => m.source!.fileId === file.id) : mine.find((m) => m !== old);
   if (same && !c.has("again")) return { g, rows: [], have: same };
   const before = new Set((await queue.get()).items.map((i) => i.id));
-  const update = old && !c.has("again") && bestFile(mod)?.id === file.id ? old : undefined;
-  const item = await queueModFile(g.id, mod, file, update?.id, !wanted);
+  // without --file it's the update of the copy that is here, and that file is another one when the page has several looks
+  const next = old && !c.has("again") ? updateFile(mod, old, mine) : null, update = next && (!wanted || next.id === file.id) ? old : undefined;
+  const item = await queueModFile(g.id, mod, update ? next! : file, update?.id, !wanted);
   // a mod split over several files takes a row for each
   const rows = (await queue.get()).items.filter((i) => i.req.gbModId === mod.id && !before.has(i.id)).map((i) => i.id);
   return { g, rows: [...new Set([...rows, ...(item ? [item.id] : [])])] };

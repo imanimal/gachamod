@@ -141,6 +141,9 @@ pub(crate) fn io_text(e: &std::io::Error) -> String {
         (Some(362 | 386..=389 | 398 | 404 | 426), _) if cfg!(windows) => "A file is only online (in OneDrive) and didn't download. Start OneDrive and check your connection, then try again".into(),
         (_, K::StorageFull | K::QuotaExceeded) => "The drive is full. Free some space, then try again".into(),
         // sharing violations are above: what's left is mostly a read-only file or a protected folder
+        (_, K::PermissionDenied) if !cfg!(windows) => "The system didn't let gachamod change a file. Check the folder's permissions, then try again".into(),
+        // a restart as administrator changes nothing for a gachamod that is one
+        (_, K::PermissionDenied) if crate::devtools::self_elevated() => "Windows didn't let gachamod change a file. Close any program using it and try again".into(),
         (_, K::PermissionDenied) => "Windows didn't let gachamod change a file. If it's in a protected folder like Program Files, restart gachamod as administrator. Otherwise close any program using it and try again".into(),
         (_, K::InvalidFilename) => format!("A file name isn't allowed on Windows ({e})"),
         // ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND: Windows' text doesn't say which one

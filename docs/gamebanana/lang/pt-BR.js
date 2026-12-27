@@ -74,7 +74,7 @@
   has3d: "Prévia em 3D",
   hasUndo: "Ctrl+Z desfaz quase tudo",
   hasSpace: "Acha mods duplicados e os que você nunca usa",
-  hasShare: "Sua biblioteca num arquivo só, pra mandar pra um amigo",
+  hasShare: "Seus mods num arquivo, ou em ZIP para outros gerenciadores",
   inBroken: "Quando um mod quebra",
   hasFind: "Mostra quais mods um patch quebrou",
   hasFix: "Corrige o que dá e guarda um backup",

@@ -3,7 +3,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { dev, errorText, games, library, live, settings, type GameId, type LiveChange, type LiveGroup, type LiveInfo, type MenuSettings } from "../../lib/api";
 import { record } from "../../lib/history";
-import { t, tb, tn } from "../../lib/i18n";
+import { stops, t, tb, tn } from "../../lib/i18n";
 import { allGames, emitApp, onApp } from "../../lib/store";
 import { toast } from "../../ui/toast";
 import { flips, onPublish, orGone } from "../library/data";
@@ -174,25 +174,21 @@ export function useLiveCharacter(game: GameId, modId: string): string | null {
 
 const after = (game: GameId) => { emitApp({ type: "library-refresh", game }); void reloadLive(game); };
 
+/** Each mod by name, up to four of them, then how many more. */
+const each = <T,>(list: T[], say: (x: T) => string) => stops([...list.slice(0, 4).map(say), ...(list.length > 4 ? [tn(list.length - 4, "And {n} more", "And {n} more")] : [])]);
+
 function skippedNote(c: LiveChange) {
-  const s = c.skipped[0];
-  if (!s) return;
-  const p = { name: s.name, reason: tb(s.reason) };
-  toast(c.skipped.length > 1 ? tn(c.skipped.length - 1, "{name} can't be switched in game: {reason} (and {n} more)", "{name} can't be switched in game: {reason} (and {n} more)", p)
-    : t("{name} can't be switched in game: {reason}", p), true);
+  if (c.skipped.length) toast(each(c.skipped, (s) => t("{name} can't be switched in game: {reason}", { name: s.name, reason: tb(s.reason) })), true);
 }
 
 /** Two mods that were on changed the same parts: the page shows one of them now. */
 function replacedNote(c: LiveChange) {
-  const r = c.replaced?.[0];
-  if (!r) return;
-  toast(c.replaced!.length > 1 ? tn(c.replaced!.length - 1, "{name} is off now. {by} changes the same parts, and only one of them can show (and {n} more)", "{name} is off now. {by} changes the same parts, and only one of them can show (and {n} more)", r)
-    : t("{name} is off now. {by} changes the same parts, and only one of them can show", r));
+  if (c.replaced?.length) toast(each(c.replaced, (r) => t("{name} is off now. {by} changes the same parts, and only one of them can show", { name: r.name, by: r.by })));
 }
 
 /** The toast after mods joined live switching: how many, not which. */
 const madeLive = (game: GameId, n: number) => runs(game)
-  ? tn(n, "Made {n} mod switch in game. It starts after the game reloads once", "Made {n} mods switch in game. It starts after the game reloads once")
+  ? tn(n, "Made {n} mod switch in game, which starts after the game reloads once", "Made {n} mods switch in game, which starts after the game reloads once")
   : tn(n, "Made {n} mod switch in game", "Made {n} mods switch in game");
 /** Whether the game runs now: only then is there a reload to wait for. */
 const runs = (game: GameId) => !!allGames().find((g) => g.id === game)?.running;
@@ -212,7 +208,7 @@ export async function makeLive(game: GameId, ids: string[], who: string) {
     replacedNote(c);
     if (!c.changed.length) return;
     record({
-      label: runs(game) ? t("Made {name} switch in game. It starts after the game reloads once", { name: who }) : t("Made {name} switch in game", { name: who }),
+      label: runs(game) ? t("Made {name} switch in game, which starts after the game reloads once", { name: who }) : t("Made {name} switch in game", { name: who }),
       brief: madeLive(game, c.changed.length),
       ...liveFlips(game, c),
     });
@@ -243,7 +239,7 @@ export async function setAll(game: GameId, on: boolean) {
     skippedNote(c);
     replacedNote(c);
     record({
-      label: on ? (runs(game) ? t("Turned on switching skins in game. It starts after the game reloads once") : t("Turned on switching skins in game"))
+      label: on ? (runs(game) ? t("Turned on switching skins in game, which starts after the game reloads once") : t("Turned on switching skins in game"))
         : t("Turned off switching skins in game. Each character keeps the skin it showed"),
       ...liveFlips(game, c),
     }, true);
@@ -363,18 +359,18 @@ export async function pickLive(game: GameId, g: LiveGroup, slot: number, say = f
     // a pick made in gachamod's window waits for the game to be in front again, unless "Reload the game after each
     // change" brings it forward now
     const now = reloadAfterChangePref.get();
-    const label = p.reload ? t("Turned on {what}. It shows after the game reloads", { what })
-      : p.send && !now ? t("Picked {what}. It switches when you go back to the game", { what })
+    const label = p.reload ? t("Turned on {what}. Shows after the game reloads", { what })
+      : p.send && !now ? t("Picked {what}. Switches when you go back to the game", { what })
       : p.send ? (fresh ? t("Switched to {what} in game. If {character} looks wrong, switch to another character and back", { what, character: g.character })
         : t("Switched to {what} in game", { what }))
       : t("Picked {what} for the next start", { what });
     // the picked chip shows the pick: a toast only for what shows nowhere else, the game's note or what to expect in the
     // running game
     const note = raw && !f10 ? tb(raw) : null;
-    const tip = !p.send ? null : p.reload ? t("Turned on the skin. It shows after the game reloads")
+    const tip = !p.send ? null : p.reload ? t("Turned on the skin. Shows after the game reloads")
       : fresh && now ? t("Switched the skin in game. If the character looks wrong, switch to another character and back") : null;
     const said = say ? (!p.send ? t("Picked the skin for the next start") : now ? t("Switched the skin in game")
-      : t("Picked the skin. It switches when you go back to the game")) : null;
+      : t("Picked the skin. Switches when you go back to the game")) : null;
     // with a note the pick hasn't reached the game yet: the toast says what was done, then the note
     const lead = tip ?? said ?? t("Picked the skin");
     record({

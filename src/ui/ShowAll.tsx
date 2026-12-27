@@ -1,32 +1,33 @@
 // "Show all" for a row that scrolls sideways (browse/sideScroll.ts): one button lays the whole row out on as many
-// lines as it needs, and puts it back in one row. Each row remembers which way it was left, and copies of a row agree.
+// lines as it needs, and puts it back in one row. A row stays open while its page does (the next character's strip is the same row) and
+// starts as one row the next time (owner, 2026-12-27: Browse's characters).
 // The row gets the class `is-all` while open (kit.css).
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { IconButton } from "./kit";
 import { t } from "../lib/i18n";
 
-const KEY = "gm.rowsOpen";
+// they were kept between starts once
+try { localStorage.removeItem("gm.rowsOpen"); } catch { /* storage off */ }
 const subs = new Set<() => void>();
-let open: Record<string, true> | null = null;
-
-function read(): Record<string, true> {
-  if (open) return open;
-  try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? "{}") as unknown;
-    open = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, true>) : {};
-  } catch { open = {}; }
-  return open;
-}
+const open = new Set<string>();
+/** How many copies of each row are drawn. */
+const drawn = new Map<string, number>();
+/** A row that is gone this long is closed: the next character's page takes its place before that. */
+const GONE_MS = 400;
 const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 
 /** Whether the row `id` is laid out in full, and a toggle for it. */
 export function useRowOpen(id: string): [boolean, () => void] {
-  const on = useSyncExternalStore(subscribe, () => !!read()[id]);
+  const on = useSyncExternalStore(subscribe, () => open.has(id));
+  useEffect(() => {
+    drawn.set(id, (drawn.get(id) ?? 0) + 1);
+    return () => {
+      drawn.set(id, drawn.get(id)! - 1);
+      window.setTimeout(() => { if (!drawn.get(id)) open.delete(id); }, GONE_MS);
+    };
+  }, [id]);
   const toggle = () => {
-    const next = { ...read() };
-    if (next[id]) delete next[id]; else next[id] = true;
-    open = next;
-    try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* storage off */ }
+    if (!open.delete(id)) open.add(id);
     subs.forEach((f) => f());
   };
   return [on, toggle];

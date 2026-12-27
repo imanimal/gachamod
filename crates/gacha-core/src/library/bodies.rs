@@ -87,6 +87,18 @@ pub(super) fn same_body(a: (&ModEntry, &QuickFacts), b: (&ModEntry, &QuickFacts)
     Some(!x.is_disjoint(&y))
 }
 
+/// Two mods for different looks of one character, the usual one and an official outfit: the game shows one of them at a time, so what
+/// both have (the hair, the face, a key) is no conflict. The card, the mod's details, Problems and the keys all go by this. Other forms can
+/// be there at the same time (`same_body`).
+pub(crate) fn never_together(a: &ModEntry, b: &ModEntry) -> bool {
+    // the looks of one mod, each in a file of its own, by the same author
+    let page = |m: &ModEntry| m.source.as_ref().map(|s| s.mod_id).filter(|id| *id > 0);
+    if page(a).is_some() && page(a) == page(b) && a.outfit != b.outfit { return true; }
+    let looks = |m: &ModEntry| bodies_of(m).filter(|l| !l.is_empty() && l.iter().all(|f| *f == USUAL || f.starts_with(OUTFIT)));
+    let (Some(x), Some(y)) = (looks(a), looks(b)) else { return false };
+    x.is_disjoint(&y) && same_body((a, &ini::quick_facts(Path::new(&a.path))), (b, &ini::quick_facts(Path::new(&b.path)))) == Some(false)
+}
+
 /// A mod for official outfits of its character and nothing else.
 pub(crate) fn for_outfit(m: &ModEntry) -> bool { bodies_of(m).is_some_and(|b| !b.is_empty() && b.iter().all(|f| f.starts_with(OUTFIT))) }
 

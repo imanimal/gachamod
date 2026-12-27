@@ -405,8 +405,8 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
                 <Button size="sm" variant={health.tried || health.needsAuthor || health.reviewed === false ? undefined : "primary"} icon="wand" busy={fixerBusy.has(`mod:${mod.id}`)} onClick={() => void fixForUpdate(game, [mod])}
                   title={sentences([
                     t("Gets {tool} from {site} and runs it on this mod.", { tool: health.tool.name, site: gbToolId(health.tool.url) !== null ? "GameBanana" : "GitHub" }),
-                    health.tried && t("It gets the fixer's newest version first."),
-                    health.needsAuthor && t("It may not help: the game changed the model, which a fixer can't redo."),
+                    health.tried && t("gachamod gets the fixer's newest version first."),
+                    health.needsAuthor && t("The fixer may not help: the game changed the model, which a fixer can't redo."),
                     t("A backup is kept and Undo puts it back"),
                   ].filter((x): x is string => !!x))}>{fixLabel(health, fixerBusy.has(`mod:${mod.id}`))}</Button>
               )}

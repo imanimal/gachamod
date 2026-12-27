@@ -335,7 +335,7 @@ function Install(p: {
     return (
       <Panel>
         <Hero title="gachamod" sub={t("Version {version} is installed.", { version: inst.version ?? "" })} />
-        <p className="setup-p" title={inst.dir}>{t("It's in {folder}.", { folder: inst.dir })}</p>
+        <p className="setup-p" title={inst.dir}>{t("gachamod is in {folder}.", { folder: inst.dir })}</p>
         <div className="setup-actions">
           {online && <UpdateButton version={online.version} word={wordFor(online.version, inst.version, true, online.kind)} go={() => p.go("update")} />}
           <Button variant={online ? undefined : "primary"} size={online ? undefined : "lg"} icon="play" autoFocus={!online}
@@ -435,7 +435,7 @@ function Maintain({ info, latest, checkLatest, skipLatest, update, repair, unins
     <Panel>
       <Hero title="gachamod" sub={sub} />
       <p className="setup-p" title={inst.dir}>
-        {inst.ok ? t("It's in {folder}.", { folder: inst.dir }) : t("gachamod.exe is missing from {folder}. Repair puts it back.", { folder: inst.dir })}
+        {inst.ok ? t("gachamod is in {folder}.", { folder: inst.dir }) : t("gachamod.exe is missing from {folder}. Repair puts it back.", { folder: inst.dir })}
       </p>
       <div className="setup-choices">
         <Card onClick={repair} className="setup-choice">
@@ -638,7 +638,7 @@ function Done({ view, info, opening, background, close }: { view: Extract<View, 
     : t("gachamod is repaired");
   return (
     <Panel>
-      <Hero title={title} icon="check" sub={opening ? t("Opening it now.") : job === "apply" && !background ? t("It opens with the new version next time.") : undefined} />
+      <Hero title={title} icon="check" sub={opening ? t("Opening it now.") : job === "apply" && !background ? t("The new version opens next time.") : undefined} />
       {!opening && job !== "apply" && (
         <div className="setup-actions">
           <Button variant="primary" size="lg" icon="play" autoFocus onClick={() => void openApp(view.dir).then(close)}>{t("Open gachamod")}</Button>

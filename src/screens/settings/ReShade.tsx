@@ -9,6 +9,7 @@ import { dialogs, errorText, games, graphics, shell, type EffectPack, type GameS
 import { gameShort } from "../../lib/games";
 import { useGame } from "../../lib/store";
 import { t, tn } from "../../lib/i18n";
+import { restartWithMods } from "../home/PlayButton";
 import { openXxmi, SetRow } from "./parts";
 import { copyText } from "../browse/actions";
 
@@ -20,7 +21,8 @@ const Note = ({ tone, children }: { tone: "bad" | "ok"; children: ReactNode }) =
 function useGraphics(game: GameState | null) {
   const id = game?.id;
   const [st, setSt] = useState<GraphicsStatus | null>(null);
-  const look = useCallback(() => (id ? graphics.status(id).then(setSt, () => setSt(null)) : Promise.resolve()), [id]);
+  const [error, setError] = useState<string | null>(null);
+  const look = useCallback(() => (id ? graphics.status(id).then((s) => { setSt(s); setError(null); }, (e) => setError(errorText(e))) : Promise.resolve()), [id]);
   useEffect(() => {
     setSt(null);
     void look();
@@ -28,7 +30,7 @@ function useGraphics(game: GameState | null) {
     window.addEventListener("focus", back);
     return () => { window.removeEventListener("focus", back); void off.then((f) => f()); };
   }, [look]);
-  return { st, setSt, look };
+  return { st, setSt, look, error };
 }
 
 export function ReShadeSection() {
@@ -37,7 +39,8 @@ export function ReShadeSection() {
 }
 
 function ReShadePanel({ game }: { game: GameState }) {
-  const { st, setSt, look } = useGraphics(game), name = gameShort(game);
+  const { st, setSt, look, error } = useGraphics(game), name = gameShort(game);
+  if (!st && error) return <Panel title={t("ReShade")} icon="palette" id="reshade"><p className="hint row"><span>{t("Couldn't read {name}: {error}", { name: t("ReShade"), error })}</span><Button size="sm" icon="refresh" onClick={() => look()}>{t("Try again")}</Button></p></Panel>;
   if (!st) return <Panel title={t("ReShade")} icon="palette" id="reshade"><Waiting what={t("Reading what {game} has", { game: name })} /></Panel>;
   if (!st.way) return <Panel title={t("ReShade")} icon="palette" id="reshade"><p className="hint">{t("gachamod can't set ReShade up in {game}.", { game: name })}</p></Panel>;
   const pick = (p: string) => void graphics.preset(game.id, { name: p }).then(look, (e) => toast(errorText(e), true));
@@ -65,7 +68,7 @@ function ReShadePanel({ game }: { game: GameState }) {
         )}
       </div>
       {st.reshade && st.way === "xxmi" && (st.listed ? <Note tone="ok">{t("XXMI Launcher loads ReShade with {game}.", { game: name })}</Note> : <XxmiStep file={st.file!} name={name} importer={game.importer ?? ""} />)}
-      {works && st.running && st.loaded === false && <Note tone="bad">{t("ReShade didn't start with {game}. Close the game and press Play in gachamod again.", { game: name })}</Note>}
+      {works && st.running && st.loaded === false && <Note tone="bad">{t("ReShade didn't start with {game}.", { game: name })} <Button size="sm" icon="refresh" onClick={() => void restartWithMods(game.id)}>{t("Close it and play")}</Button></Note>}
       {st.reshade && <Effects />}
       <From tool="reshade" on={st.reshade} way={st.way} />
     </Panel>

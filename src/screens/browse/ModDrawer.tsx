@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { errorText, type DirectFiles, type GameId, type GameState, type ModEntry, type QueueItem } from "../../lib/api";
 import { downloadFixer, useFixerBusy, useFixerFiles } from "../../lib/fixes";
-import { fileStem, filesToPick, gbLinkTarget, imageAt, isAbort, isNotFound, memberProfile, modPage, modUpdates, bestFile, isSourceFile, isStandIn, newestFile, queueDirectFile, queueModFile, sanitizeHtml, siteName, sourceFiles, toolPage, versionsOf, type GbFile, type GbImage, type GbMod, type GbSource, type GbUpdate } from "../../lib/gamebanana";
+import { fileStem, filesToPick, gbLinkTarget, imageAt, isAbort, isNotFound, memberProfile, modPage, modUpdates, bestFile, isSourceFile, isStandIn, newestFile, queueDirectFile, queueModFile, sanitizeHtml, siteName, sourceFiles, toolPage, updateFile, versionsOf, type GbFile, type GbImage, type GbMod, type GbSource, type GbUpdate } from "../../lib/gamebanana";
 import { detectKeybinds } from "../../lib/keybinds";
 import { likeMod, useAccount, useLiked } from "../../lib/account";
 import { markSeen } from "../../lib/subscriptions";
@@ -28,8 +28,8 @@ import { openMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { useDragSource } from "../../ui/dnd";
 import { Popover } from "../../ui/Popover";
 import { toast, useToastFloor } from "../../ui/toast";
-import { installLatest, openCreator, openExternal, takeWantFiles } from "./actions";
-import { copyLink, pageMenu } from "./links";
+import { installLatest, openExternal, takeWantFiles } from "./actions";
+import { copyLink, openLink, pageMenu } from "./links";
 import { LinkTitle } from "./LinkTitle";
 import { About } from "./About";
 import { Comments } from "./Comments";
@@ -38,7 +38,7 @@ import { SupportButton } from "./SupportLinks";
 import { AdultSwitch } from "./AdultSwitch";
 import { Lightbox } from "./Lightbox";
 import { ModStats } from "./ModStats";
-import { neededHere, openGbMod, openGbTool, useLibIndex, type LibIndex } from "./state";
+import { neededHere, openGbMod, useLibIndex, type LibIndex } from "./state";
 import { getQueue, subscribeQueue } from "./useQueue";
 import { choiceNow, openVariantPicker, useQueueItem, useQueueStep } from "./cardQueue";
 import { choiceButton, choiceKind, choiceTip } from "./choiceWords";
@@ -75,16 +75,8 @@ function plainLines(html: string): string {
   return out.join("\n");
 }
 
-/** Clicks and keys inside sanitized GameBanana HTML: links (GameBanana mods, tools and members open in the app,
+/** Clicks and keys inside sanitized GameBanana HTML: links (GameBanana mods, tools, members and categories open in the app,
  *  others in the browser), spoilers (click to show) and pictures (`onImage`). */
-/** A link on a page: another page on GameBanana opens here, anything else in the browser. */
-function openLink(url: string) {
-  const inApp = gbLinkTarget(url);
-  if (inApp && "mod" in inApp) openGbMod(inApp.mod);
-  else if (inApp && "tool" in inApp) openGbTool(inApp.tool);
-  else if (inApp && "member" in inApp) openCreator(inApp.member);
-  else openExternal(url);
-}
 export function descHandler(onImage?: (img: HTMLImageElement) => void) {
   return (e: MouseEvent | KeyboardEvent) => {
     const key = "key" in e;
@@ -185,7 +177,7 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
   // the queue's step redraws the page; the download's percent redraws just the footer button
   const queued = useQueueStep(target?.id ?? here.id, tool ? 0 : modId);
   const newest = mod && !tool && target ? bestFile(mod) : null;
-  const upd = installed.find((m) => m.updateAvailable);
+  const old = installed.find((m) => m.updateAvailable), next = old && mod && newest ? updateFile(mod, old, installed) : null, upd = next ? old : undefined;
   // `live`: the button says the queue's progress ("Downloading 40%")
   // the mod itself is only somewhere else: its files there when that site gives them, else its page in the browser
   const direct = useDirect(mod && !tool && target ? mod.sources : undefined);
@@ -195,7 +187,7 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
   const foot: { icon: IconName; label: string; tip?: string; run: () => unknown; live?: boolean } | null = !mod || tool ? null
     : queued?.state === "needsChoice" ? { icon: "layers", label: choiceButton(choiceNow(queued.id)), tip: choiceTip(choiceNow(queued.id)), run: () => openVariantPicker(queued.id) }
     : queued ? { icon: "downloads", label: t("Show in Downloads"), run: () => go("downloads"), live: true }
-    : upd && newest ? { icon: "update", label: t("Update"), tip: t("Replace {old} with {file}. Options, tags, and on/off state stay", { old: upd.name, file: newest.name }), run: () => install(newest, upd.id, true) }
+    : upd && next ? { icon: "update", label: t("Update"), tip: t("Replace {old} with {file}. Options, tags, and on/off state stay", { old: upd.name, file: next.name }), run: () => install(next, upd.id, true) }
     : installed.length ? { icon: "mods", label: t("Show in Mods"), tip: openInMods, run: () => showInMods() }
     : only ? { icon: "install", label: t("Install"), tip: t("Download {file} and add it to Mods", { file: only.name }), run: () => installThere(only) }
     : away && there.length ? { icon: "file", label: t("Choose a file"), run: () => { if (filesRef.current) jumpToElement(filesRef.current); } }
@@ -560,8 +552,8 @@ function FileList({ mod, game, installed, archived, older, setOlder, onInstall, 
     const same = installed.find((m) => m.source?.fileId === f.id);
     // the copy it's a version of. null: it goes together with all that are in
     const of = versions.get(f.id), base = installed.find((m) => m.source?.fileId === of) ?? installed[0];
-    // the file the installed copy came from: a later file only counts as an update when it's clearly newer (a day
-    // or more) or carries the same name with another version number. Alternates uploaded together aren't updates.
+    // the file the installed copy came from: a later file is an update when the update check says so, or when it carries the same name with
+    // another version number. Add-ons and other looks aren't
     const baseFile = mod.files.find((x) => x.id === base?.source?.fileId);
     const baseTime = baseFile?.added ?? base?.source?.remoteUpdated ?? base?.installedAt ?? 0;
     let action;
@@ -589,7 +581,7 @@ function FileList({ mod, game, installed, archived, older, setOlder, onInstall, 
       );
     } else if (base) {
       // a Blender or other source file is never an update, however new
-      const isNewer = !isSourceFile(f) && f.added > baseTime && (f.added - baseTime >= 86400 || (!!baseFile && fileStem(f.name) === fileStem(baseFile.name)));
+      const isNewer = !isSourceFile(f) && f.added > baseTime && (updateFile(mod, base, installed)?.id === f.id || (!!baseFile && fileStem(f.name) === fileStem(baseFile.name)));
       action = (
         <div className="row">
           <Button variant={f === newest && isNewer ? "primary" : "secondary"} icon={isNewer ? "update" : "swap"}

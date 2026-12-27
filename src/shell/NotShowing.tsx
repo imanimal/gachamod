@@ -49,10 +49,11 @@ function Ask({ game, first }: { game: GameState; first: string | null }) {
   const ofGame = loaded ? answers(OF_THE_GAME, facts) : [];
   // the only mod there is needs no question
   const mod = mods.find((m) => m.id === id) ?? (mods.length === 1 ? mods[0] : undefined);
-  const list = useMemo(() => {
+  const found = useMemo(() => {
     const words = searchWords(query);
-    return toPick(mods).filter((m) => modMatches(m, words)).slice(0, ROWS);
+    return toPick(mods).filter((m) => modMatches(m, words));
   }, [mods, query]);
+  const list = found.slice(0, ROWS);
   const box = useRef<HTMLDivElement>(null);
   const row = (m: ModEntry) => <>
     <Preview className="submod-img" {...pictureOf(m, adult)} icon="mods" />
@@ -82,6 +83,7 @@ function Ask({ game, first }: { game: GameState; first: string | null }) {
         }}>
           {list.length ? list.map((m) => <button key={m.id} type="button" role="option" aria-selected={false} className="submod-row" onClick={() => setId(m.id)}>{row(m)}</button>)
             : <p className="hint">{t("No mod matches \"{query}\"", { query })}</p>}
+          {found.length > ROWS && <p className="hint">{t("and {n} more", { n: found.length - ROWS })}</p>}
         </div>
       </>}
     </Dialog>

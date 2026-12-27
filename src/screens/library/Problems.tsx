@@ -207,8 +207,8 @@ export function Problems({ game, mods, tabs, docked = false, menu }: { game: Gam
   const like = (c: Card) => similar(c, list);
   /** What the mod's own menu has. Its windows (renaming, sharing, deleting) are gachamod's, so the menu over the game only leads to the mod. */
   const modItems = (mod: ModEntry): MenuEntry[] => (menu ? [
-    { label: t("Open mod"), icon: "mods", onClick: () => openDetails(mod) },
-    !!mod.source?.modId && { label: t("GameBanana page"), icon: "browse", onClick: () => openGbMod(mod.source!.modId) },
+    { label: t("Details"), icon: "mods", onClick: () => openDetails(mod) },
+    !!mod.source?.modId && { label: t("Open mod page"), icon: "browse", onClick: () => openGbMod(mod.source!.modId) },
   ] : withoutKeys(menuFor("mod", { game, mod })));
   const cardMenu = (c: Card, all: Card[]): MenuEntry[] => {
     if (gone.has(c.id)) return c.type === "mod" && c.mod ? modItems(c.mod) : [];

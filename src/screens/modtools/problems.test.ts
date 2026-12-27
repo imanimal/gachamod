@@ -28,7 +28,7 @@ describe("problem fixes of kind orfix", () => {
   it("are labelled as a possible fix and say they are unchecked", () => {
     expect(block(problems, /export function fixLabel/)).toContain('f.kind === "orfix") return t("Try a fix: add ORFix call")');
     expect(block(problems, /export function fixHint/)).toContain(
-      'f.kind === "orfix") return t("Adds the missing ORFix call to each part that needs it, which should fix wrong outline and reflection colors. It hasn\'t been checked on a real mod yet. A backup is kept and Undo puts it back")');
+      'f.kind === "orfix") return t("Adds the missing ORFix call to each part that needs it, which should fix wrong outline and reflection colors. Not checked on a real mod yet. A backup is kept and Undo puts it back")');
     expect(block(kinds, /export const POSSIBLE/)).toContain('"orfix"');
   });
 

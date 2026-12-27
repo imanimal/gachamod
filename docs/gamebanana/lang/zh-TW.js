@@ -74,7 +74,7 @@
   has3d: "3D 預覽",
   hasUndo: "Ctrl+Z 幾乎什麼都能復原",
   hasSpace: "找出重複的和從來沒用的模組",
-  hasShare: "整個模組庫存成一個檔案，傳給朋友",
+  hasShare: "把模組打包分享給朋友，也能存成其他管理器能用的 ZIP",
   inBroken: "模組壞掉的時候",
   hasFind: "告訴你哪些模組被改版弄壞了",
   hasFix: "能修的就修，還會留備份",

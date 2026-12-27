@@ -158,7 +158,7 @@ export function fixHint(game: GameId, f: ProblemFix, m?: ModProblems): string {
       : t("This mod isn't linked to GameBanana. Search for it there by name");
   }
   if (f.kind === "on") return t("Turns on {name}, which this mod needs. Undo turns it off again", { name });
-  if (f.kind === "orfix") return t("Adds the missing ORFix call to each part that needs it, which should fix wrong outline and reflection colors. It hasn't been checked on a real mod yet. A backup is kept and Undo puts it back");
+  if (f.kind === "orfix") return t("Adds the missing ORFix call to each part that needs it, which should fix wrong outline and reflection colors. Not checked on a real mod yet. A backup is kept and Undo puts it back");
   if (f.kind === "declare") return t("Adds the missing variables to {ini}, so the loader reads the lines that use them. Not checked on a real mod yet. A backup is kept and Undo puts the old file back", { ini: f.ini ?? "" });
   if (f.kind === "endif") return t("Adds the missing endif to {ini}, so the condition counts again. Not checked on a real mod yet. A backup is kept and Undo puts the old file back", { ini: f.ini ?? "" });
   if (f.kind === "rename") return t("Gives the second section in {ini} another name, so the loader reads both. Not checked on a real mod yet. A backup is kept and Undo puts the old file back", { ini: f.ini ?? "" });
@@ -223,11 +223,11 @@ export async function applyFix(game: GameId, m: ModProblems, fix: ProblemFix): P
     if (entry?.label !== label) return true;
     noteFix(game, m.modId, { key: lintFixKey(fix), label: tb(backup.label), possible: isPossibleFix(fix), entry });
     const left = leftIn(game, m.modId), say = (n: number) => t("{label}.", { label: oneFixed(1, n, brief) });
-    const id = toastUndo(entry, say(left), seeLeft(m.modId, left));
+    const id = toastUndo(entry, say(left), seeLeft(game, m.modId, left));
     // the check that follows can find something the fix brought up
     void checked.then(() => {
       const now = leftIn(game, m.modId);
-      if (now !== left && entry.state === "done") retoast(id, say(now), { label: t("Undo"), run: () => worked(undo(entry, id)) }, false, seeLeft(m.modId, now) ?? null);
+      if (now !== left && entry.state === "done") retoast(id, say(now), { label: t("Undo"), run: () => worked(undo(entry, id)) }, false, seeLeft(game, m.modId, now) ?? null);
     });
     return true;
   } catch (e) {

@@ -143,7 +143,7 @@ function MenuOptions({ game, name, menu, drawn, checked }:
       {CAN_TEST && testing && !drawn && (
         <p className="hint row"><span>{t("The menu over the game needs borderless or windowed mode. For exclusive fullscreen, turn on tester options.")}</span>
           <Button size="sm" variant="ghost" icon="settings" onClick={() => void setTester(true)}
-            title={t("Turns on tester options. It asks first and says what they risk")}>{t("Tester options")}</Button></p>
+            title={t("Turns on tester options. gachamod asks first and says what they risk")}>{t("Tester options")}</Button></p>
       )}
       <p className="hint live-keys">
         <Button size="sm" variant="ghost" icon="keyboard" onClick={() => go({ view: "settings", section: "keylist" })} title={t("Opens Key list in game: the key, where it shows, and which mods it lists")}>{t("Key list settings")}</Button></p>

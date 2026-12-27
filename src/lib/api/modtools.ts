@@ -94,10 +94,14 @@ export interface HashHit { modId: string; name: string; ini: string; section: st
 /** What goes in a .gmod file: "links" (GameBanana links and settings only, a few KB), "unlinked" (links, plus the
  *  files of mods that have no link) or "files" (every mod's files, for a full copy). */
 export type PackFiles = "links" | "unlinked" | "files";
+/** A .gmod file, or the mods' files for anybody: one .zip, or a folder. */
+export type PackShape = "gmod" | "zip" | "folder";
 /** "mods" (a selection), "profile" (one profile and its mods), "game" (a game's mods and profiles), "all" (every game). */
 export type PackScope = "mods" | "profile" | "game" | "all";
 export interface ExportRequest {
-  game: GameId; modIds: string[]; profileId: number | null; scope: PackScope; files: PackFiles;
+  game: GameId; modIds: string[]; profileId: number | null; scope: PackScope; files: PackFiles | "zip" | "folder";
+  /** The manager a .zip or folder is for (`FolderPlan.managers`). Empty: any of them, or none. */
+  to?: string;
   /** Picked options and key edits. */
   includeVars: boolean; title: string | null; dest: string;
   only?: PackOnly;
@@ -129,21 +133,26 @@ export interface ExportPlan {
   /** One "Name by Author: https://gamebanana.com/mods/1" line per linked mod. */
   links: string;
 }
+/** A character folder of a .zip or folder. `sure`: the manager calls it that; false: the name is gachamod's, since the manager's list
+ *  has nobody like it. `folder` is from the top, "" when the mods lie there themselves. `mods`: the names of the mod folders. */
+export interface FolderRow { character: string | null; folder: string; sure: boolean; mods: string[] }
+/** `why`: "goes" (its files belong somewhere else than Mods) or "code" (a program, which this manager doesn't show). */
+export interface FolderPlan { managers: { id: string; name: string }[]; rows: FolderRow[]; mods: number; size: number; left: { name: string; why: string }[] }
 export interface ExportResult { path: string; size: number; mods: number; links: number; inside: number; profiles: number }
 export interface PackPreviewMod {
-  index: number; game: GameId; name: string; character: string | null; relPath: string; size: number; enabled: boolean;
+  index: number; game: GameId; name: string; character: string | null; relPath: string; /** 0 for a download. */ size: number; enabled: boolean;
   existing: string | null; preview: string | null;
   /** "inside": its files are in the file; "download": from GameBanana; "missing": only its name is. */
   how: "inside" | "download" | "missing";
-  gbModId: number | null; url: string | null;
+  gbModId: number | null; /** The file of that page it was. */ fileId: number | null; url: string | null;
 }
 export interface PreviewProfile { game: GameId; name: string; icon: string | null; color: string | null; description: string | null; active: boolean; mods: number }
 export interface PreviewGame { game: GameId; name: string; ready: boolean; note: string | null; mods: number; profiles: number }
 export interface PackPreview {
   path: string; manifestOk: boolean; format: number; game: GameId; kind: PackScope | string; title: string; createdAt: number;
   mods: PackPreviewMod[]; profile: PreviewProfile | null; profiles: PreviewProfile[]; games: PreviewGame[];
-  /** Bytes of mod files inside, and about how much the linked mods take. */
-  totalSize: number; downloadSize: number;
+  /** Bytes of mod files inside. How much the linked mods are to download, GameBanana knows (`downloadSizes`). */
+  totalSize: number;
 }
 /** Where a file's mods go: "file" (its own profiles, made new), "new" (a new one called `name`), "profile" (`id`, one that
  *  is here) or "none" (no profile: turned off). */
@@ -470,6 +479,8 @@ export const isPackFile = (path: string) => PACK_EXTS.some((x) => path.toLowerCa
 
 export const packs = {
   plan: (req: Omit<ExportRequest, "dest" | "files" | "title">) => call<ExportPlan>("pack_plan", { req: { ...req, files: "", dest: "", title: null } }),
+  /** The folders a .zip or folder would have. */
+  folders: (req: Omit<ExportRequest, "dest" | "files" | "title">) => call<FolderPlan>("pack_folders", { req: { ...req, files: "zip", dest: "", title: null } }),
   export: (req: ExportRequest) => call<ExportResult>("pack_export", { req }),
   inspect: (path: string) => call<PackPreview>("pack_inspect", { path }),
   import: (path: string, opts: ImportOptions) => call<ImportResult>("pack_import", { path, opts }),

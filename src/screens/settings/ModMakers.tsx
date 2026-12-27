@@ -19,7 +19,7 @@ import { gameName, gameShort, loadsItself } from "../../lib/games";
 import "../tools/tools.css";
 
 async function clearShaderCache(g: GameState) {
-  if (g.running) { toast(t("Close the game first. It rebuilds the shader cache on the next start")); return; }
+  if (g.running) { toast(t("Close the game first. The next start rebuilds the shader cache")); return; }
   try { const b = await dev.clearShaderCache(g.id); toast(b ? t("Freed {size}", { size: formatBytes(b) }) : t("The shader cache is already empty")); }
   catch (e) { toast(errorText(e), true); }
 }
@@ -127,7 +127,7 @@ function DevSection({ game }: { game: GameState }) {
               <ReloadAfterChangeSwitch size="sm" />
             </div>
             <div className="tools-dev-row">
-              <span><b>{t("Shader cache")}</b><span className="hint">{st ? tn(st.shaderCache.files, "{size}, {n} file. It rebuilds on the next start", "{size}, {n} files. It rebuilds on the next start", { size: formatBytes(st.shaderCache.bytes) }) : pending}</span></span>
+              <span><b>{t("Shader cache")}</b><span className="hint">{st ? tn(st.shaderCache.files, "{size}, {n} file. Rebuilds on the next start", "{size}, {n} files. Rebuilds on the next start", { size: formatBytes(st.shaderCache.bytes) }) : pending}</span></span>
               <Button icon="folder" onClick={() => open(st?.shaderCache.path)} disabled={!st?.shaderCache.files} title={st?.shaderCache.files ? t("Open the ShaderCache folder") : t("There are none yet")}>{t("Open")}</Button>
               <Button icon="trash" busy={busy === "cache"} disabled={!st?.shaderCache.bytes || game.running} title={game.running ? t("Close the game first") : t("Delete the shader cache. The game rebuilds it on the next start")}
                 onClick={() => void run("cache", () => dev.clearShaderCache(game.id))}>{t("Clear")}</Button>

@@ -75,7 +75,7 @@ function UpdateItem({ game, card, several }: { game: GameId; card: ModCard; seve
   const does = tool ? sentences([
     t("Gets {tool} from {site} and runs it on this mod.", { tool: fixerName(tool.name), site: gbToolId(tool.url) !== null ? "GameBanana" : "GitHub" }),
     t("That's a program gachamod didn't make, so you're asked before it runs the first time."),
-    ...(r.needsAuthor ? [t("It may not help: the game changed the model, which a fixer can't redo.")] : []),
+    ...(r.needsAuthor ? [t("The fixer may not help: the game changed the model, which a fixer can't redo.")] : []),
   ]) : onlyWrong(r) ? takeBackNote() : r.swaps ? tn(r.swaps, "Swaps {n} outdated hash in the mod's .ini files for the new one", "Swaps {n} outdated hashes in the mod's .ini files for the new ones") : t("Changes the mod's .ini files to fit the game update");
   return (
     <section className="fix-item">

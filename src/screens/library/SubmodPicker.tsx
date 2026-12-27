@@ -49,7 +49,7 @@ function useParentSuggestions(game: GameId): ParentSuggestion[] | null {
 }
 
 const reasonTip = (s: ParentSuggestion, parent: string) =>
-  s.reason === "folder" ? t("It sits inside {mod}'s folder", { mod: parent })
+  s.reason === "folder" ? t("Inside {mod}'s folder", { mod: parent })
   : t("The name is {mod}'s name with an add-on word", { mod: parent });
 
 async function dismiss(game: GameId, s: ParentSuggestion) {
@@ -123,7 +123,7 @@ export function SubmodPicker({ game, mod, onClose }: { game: GameId; mod: ModEnt
       <span className="grow" />
       <Button variant="ghost" onClick={onClose}>{t("Cancel")}</Button>
     </>}>
-      <p className="hint submod-intro">{t("Pick the mod it goes with, like the outfit a hair recolour is for. It turns on and off with that mod")}</p>
+      <p className="hint submod-intro">{t("Pick the mod it goes with, like the outfit a hair recolour is for. Turns on and off with that mod")}</p>
       {hasKids ? (
         <p className="note">{t("{mod} already has sub-mods, so it can't be a sub-mod", { mod: me.name })}</p>
       ) : (

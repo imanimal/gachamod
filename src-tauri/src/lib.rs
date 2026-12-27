@@ -629,6 +629,7 @@ pub fn run() {
             overlay::overlay_open_app,
             commands::modtools::hash_lookup,
             commands::modtools::pack_plan,
+            commands::modtools::pack_folders,
             commands::modtools::pack_export,
             commands::modtools::pack_inspect,
             commands::modtools::pack_import,

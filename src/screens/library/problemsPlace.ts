@@ -1,7 +1,8 @@
 // The way to Mods' Problems tab (Problems.tsx) and to a view, a kind of problem or the fixers on it, for links and for the
 // place at the end of an Undo toast (lib/where.ts). Kept apart from the tab so its parts can link there without importing
 // it. Owner: LIBRARY area.
-import { go, type Route } from "../../lib/store";
+import type { GameId } from "../../lib/api";
+import { go, goIn, type Route } from "../../lib/store";
 import { place, type Place } from "../../lib/where";
 import { t } from "../../lib/i18n";
 
@@ -19,7 +20,7 @@ export const problemsRoute = (section?: ProblemsSection): Route => ({ view: "lib
 export const openProblems = (section?: ProblemsSection) => go(problemsRoute(section));
 
 /** Open the details of what is wrong with a mod there. */
-export const openProblemOf = (modId: string) => go({ view: "library", tab: "problems", section: MOD_CARD + modId });
+export const openProblemOf = (modId: string, game?: GameId) => { const to: Route = { view: "library", tab: "problems", section: MOD_CARD + modId }; if (game) goIn(game, to); else go(to); };
 /** What the section of such a route starts with. */
 export const MOD_CARD = "mod:";
 

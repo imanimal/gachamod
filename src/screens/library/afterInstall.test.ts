@@ -88,7 +88,7 @@ describe("a game's first mod", () => {
 
   it("says how to see it, with Play on the message", async () => {
     await install();
-    expect(last().text).toBe("Installed Coat. It's on. Press Play, then switch to Ellen Joe in the game to see it");
+    expect(last().text).toBe("Installed Coat and turned it on. Press Play, then switch to Ellen Joe in the game to see it");
     expect(last().buttons).toEqual(["Play", "View mod"]);
     last().run[0]!();
     expect(fake.played).toBe(1);
@@ -96,7 +96,7 @@ describe("a game's first mod", () => {
 
   it("names nobody for a mod without a character", async () => {
     await install("Installed Coat", null);
-    expect(last().text).toBe("Installed Coat. It's on. Press Play to see it");
+    expect(last().text).toBe("Installed Coat and turned it on. Press Play to see it");
   });
 
   it("keeps the plain words while Play can't start the game, or it runs", async () => {
@@ -105,7 +105,7 @@ describe("a game's first mod", () => {
       vi.resetModules();
       after = await import("./afterInstall");
       await install();
-      expect(last().text).toBe("Installed the mod. It's on");
+      expect(last().text).toBe("Installed the mod and turned it on");
       expect(last().buttons).toEqual(["View mod"]);
     }
   });
@@ -113,7 +113,7 @@ describe("a game's first mod", () => {
   it("is only the first", async () => {
     mod("Hat", "Jane Doe");
     await install();
-    expect(last().text).toBe("Installed the mod. It's on");
+    expect(last().text).toBe("Installed the mod and turned it on");
   });
 });
 
@@ -121,12 +121,12 @@ describe("a mod whose page has several files", () => {
   it("says it is one of them, with the way to the others", async () => {
     fake.picked = 4;
     await after.afterInstall("Installed Coat", "zzz", [mod("Hat"), mod("Coat", null, 77)].slice(1));
-    expect([last().text, last().link]).toEqual(["Installed the mod. It's on.", "Other files"]);
+    expect([last().text, last().link]).toEqual(["Installed the mod and turned it on.", "Other files"]);
   });
   it("doesn't on the page itself, which shows them", async () => {
     Object.assign(fake, { picked: 4, route: { view: "browse", modId: 77 } });
     await after.afterInstall("Installed Coat", "zzz", [mod("Hat"), mod("Coat", null, 77)].slice(1));
-    expect([last().text, last().link]).toEqual(["Installed the mod. It's on", undefined]);
+    expect([last().text, last().link]).toEqual(["Installed the mod and turned it on", undefined]);
   });
 });
 
@@ -162,7 +162,7 @@ describe("a mod that goes in while the game runs", () => {
   it("says how it gets loaded, alone and in a run, the first mod too", async () => {
     Object.assign(fake, { needs: "Press F10 in the game to load it", game: { id: "zzz", doing: "running" } });
     await install("A", "Ellen Joe");
-    expect(last().text).toBe("Installed the mod. It's on. Press F10 in the game to load it");
+    expect(last().text).toBe("Installed the mod and turned it on. Press F10 in the game to load it");
     expect(last().buttons).toEqual(["Load it now", "View mod"]);
     await install("B", "Jane Doe");
     expect(last().text).toBe("Installed 2 mods and turned them on. Press F10 in the game to load it");
@@ -176,7 +176,7 @@ describe("a mod that needs another one", () => {
   it("is named, with the button that gets the other one", async () => {
     fake.rows = [{ id: 3, state: "done", modIds: ["Coat"], next: { do: "getMod", id: 7, name: "Hat Pack" } }];
     await after.afterInstall(lacks, "zzz", [mod("Coat", "Ellen Joe")]);
-    expect(last().text).toBe("Installed Coat. It's on. The mod also needs Hat Pack, which you don't have");
+    expect(last().text).toBe("Installed Coat and turned it on. The mod also needs Hat Pack, which you don't have");
     expect(last().buttons).toEqual(["Get that mod", "View mod"]);
     last().run[0]!();
     expect(fake.got).toEqual([7]);
@@ -211,6 +211,6 @@ describe("a mod that needs another one", () => {
   it("says what else there is to know after what happened", async () => {
     mod("Old");
     await after.afterInstall("Installed Coat. Toggles of Coat work only while the character is on screen", "zzz", [mod("Coat")]);
-    expect(last().text).toBe("Installed the mod. It's on. The mod's toggles work only while the character is on screen");
+    expect(last().text).toBe("Installed the mod and turned it on. The mod's toggles work only while the character is on screen");
   });
 });

@@ -101,7 +101,7 @@ export function Titlebar() {
     { label: t("Keyboard and controller shortcuts"), icon: "keyboard", keys: "F1", onClick: toggleHelp },
     { label: t("Search anything"), icon: "search", keys: "Ctrl+K", onClick: () => openPalette() },
     "-",
-    { label: t("Send feedback"), icon: "help", title: t("Tell me about a problem or an idea. It goes straight from here"), onClick: () => openFeedback() },
+    { label: t("Send feedback"), icon: "help", title: t("Tell me about a problem or an idea, straight from here"), onClick: () => openFeedback() },
     ...(CAN_TEST && testing ? [{ label: t("Testing"), icon: "bug" as const, title: t("Try gachamod as a new player or as if moving from another manager, without touching your setup, and the release checklist"), onClick: openTesting }] : []),
     // only with tester options on, in a game whose in-game menu I haven't confirmed
     ...(CAN_TEST && menuTestShown(currentGame()?.id) ? [{ label: t("Test the in-game menu"), icon: "check" as const, title: t("I can't test every game myself. Walks you through trying the in-game menu, then sends me what worked and what didn't. About ten minutes"), onClick: openGameCheck }] : []),

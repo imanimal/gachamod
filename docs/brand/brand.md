@@ -111,7 +111,7 @@ The website's are in `site/src/words.tsx`. The same words go everywhere else, sh
 - Have a manager: 31 managers so far, then only their names
 - Facts: Free, for Windows 10 and 11. Runs on XXMI, which gets installed for you. (The site puts the installer's size after
   "Free".)
-- Small facts in a row (site, `CHIPS`): Hide or blur adult mods. Share your library as a file. Shows which mods have updates.
+- Small facts in a row (site, `CHIPS`): Hide or blur adult mods. Share your mods as a ZIP. Shows which mods have updates.
 - Button: Download for Windows
 
 | Card | Title | Line | Shows |

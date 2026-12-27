@@ -28,7 +28,7 @@ const READS = set(`
   hash_lookup imm_detect integrations_get keylist_get keylist_starts keylist_values keys_clashes keys_list keys_numpad keys_on_screen_mods keys_outline
   launch_config_get library_list library_scan lint_scan live_info log_tail migrate_detect mod_custom_preview mod_get mod_inspect mod_mesh mod_parts
   mods_off_for mods_overlapping mods_splits mods_together mods_suggest_parents nrmm_detect otherkeys_ask otherkeys_clashes otherkeys_copies otherkeys_kept owned_export owned_list placed_by_hand
-  pack_goes_off pack_inspect pack_plan patches_characters profile_members profile_snapshot profile_stays_on profile_versions profiles_deleted profiles_list queue_get
+  pack_folders pack_goes_off pack_inspect pack_plan patches_characters profile_members profile_snapshot profile_stays_on profile_versions profiles_deleted profiles_list queue_get
   report_state reports_dir reports_list sandbox_info sandbox_list sandbox_managers settings_get settings_import_preview setup_available shortcuts_state
   storage_cleanup_list storage_measure switcher_shown switcher_status tests_get translate_file trash_list xxmi_status`);
 

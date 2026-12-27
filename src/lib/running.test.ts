@@ -39,7 +39,7 @@ describe("a running game without mods", () => {
 });
 
 describe("the end of a message about mods that changed", () => {
-  const says = async (many = false) => { const n = await stillNeeds((at.games[0] as GameState).id, many); return n && [n.say("Installed the mod. It's on"), n.act?.label]; };
+  const says = async (many = false) => { const n = await stillNeeds((at.games[0] as GameState).id, many); return n && [n.say("Installed the mod and turned it on"), n.act?.label]; };
   it("says nothing for a closed game, or one that shows it already", async () => {
     expect(await says()).toBe(null);
     at.waiting = ["zzz"];
@@ -48,8 +48,8 @@ describe("the end of a message about mods that changed", () => {
   });
   it("names the key and loads it", async () => {
     at.waiting = ["zzz"];
-    expect(await says()).toEqual(["Installed the mod. It's on. Press F10 in the game to load it", "Load it now"]);
-    expect(await says(true)).toEqual(["Installed the mod. It's on. Press F10 in the game to load them", "Load them now"]);
+    expect(await says()).toEqual(["Installed the mod and turned it on. Press F10 in the game to load it", "Load it now"]);
+    expect(await says(true)).toEqual(["Installed the mod and turned it on. Press F10 in the game to load them", "Load them now"]);
     await (await stillNeeds("zzz"))!.act!.run();
     expect(at.reloaded).toEqual(["zzz"]);
   });
@@ -66,11 +66,11 @@ describe("the end of a message about mods that changed", () => {
       expect(first.tick!.label).toBe("Always load");
       first.tick!.change(true);
       expect(loadInstallsPref.get()).toBe(true);
-      expect(await says()).toEqual(["Installed the mod. It's on. Loading it in the game", undefined]);
+      expect(await says()).toEqual(["Installed the mod and turned it on. Loading it in the game", undefined]);
       await vi.advanceTimersByTimeAsync(5000);
       expect(at.reloaded).toEqual([]);
       at.items = [row("done"), row("done"), row("waiting", { paused: { received: 1, total: 2 } })];
-      expect(await says(true)).toEqual(["Installed the mod. It's on. Loading them in the game", undefined]);
+      expect(await says(true)).toEqual(["Installed the mod and turned it on. Loading them in the game", undefined]);
       await vi.advanceTimersByTimeAsync(5000);
       expect(at.reloaded).toEqual(["zzz"]);
       // the game has them, or was closed meanwhile
@@ -93,15 +93,15 @@ describe("the end of a message about mods that changed", () => {
     vi.stubGlobal("document", { hasFocus: () => open });
     try {
       at.waiting = ["zzz"];
-      expect(await says()).toEqual(["Installed the mod. It's on. Loading it in the game", undefined]);
+      expect(await says()).toEqual(["Installed the mod and turned it on. Loading it in the game", undefined]);
       expect((await stillNeeds("zzz"))!.tick!.label).toBe("Always load");
       // the menu closed before the download was done
       open = false;
-      expect(await says()).toEqual(["Installed the mod. It's on. Press F10 in the game to load it", "Load it now"]);
+      expect(await says()).toEqual(["Installed the mod and turned it on. Press F10 in the game to load it", "Load it now"]);
       // "Reload automatically" is off
       open = true;
       await autoReloadPref("zzz").set(false);
-      expect(await says()).toEqual(["Installed the mod. It's on. Press F10 in the game to load it", "Load it now"]);
+      expect(await says()).toEqual(["Installed the mod and turned it on. Press F10 in the game to load it", "Load it now"]);
     } finally { await autoReloadPref("zzz").set(true); vi.unstubAllGlobals(); }
   });
   it("only says it for an install of the other window, which loads it", async () => {
@@ -125,22 +125,22 @@ describe("the end of a message about mods that changed", () => {
       expect((await stillNeeds("zzz", false, "files"))!.say("Updated the mod")).toBe("Updated the mod. Press F10 in the game to load it");
     } finally { first0(); vi.useRealTimers(); vi.unstubAllGlobals(); }
   });
-  it("has no button where gachamod can't press keys", async () => {
+  it("offers a restart as administrator where gachamod can't press keys", async () => {
     at.waiting = ["zzz"];
     game({ now: { ...now, admin: true } });
-    expect(await says()).toEqual(["Installed the mod. It's on. Press F10 in the game to load it", undefined]);
+    expect(await says()).toEqual(["Installed the mod and turned it on. Press F10 in the game to load it", "Restart as administrator"]);
   });
   it("waits for the next start in a game that reads mods then", async () => {
     game({ id: "sp", name: "Silver Palace" });
     at.waiting = ["sp"];
-    expect(await says()).toEqual(["Installed the mod. It's on. Shows when the game starts again", undefined]);
+    expect(await says()).toEqual(["Installed the mod and turned it on. Shows when the game starts again", "Close it and play"]);
   });
   it("says a game without its loader won't show it", async () => {
     at.waiting = ["zzz"];
     game({ now: { ...now, without: "outside" } });
-    expect(await says()).toEqual(["Installed the mod. It's on. Zenless Zone Zero runs without mods right now", "Restart with mods"]);
+    expect(await says()).toEqual(["Installed the mod and turned it on. Zenless Zone Zero runs without mods right now", "Restart with mods"]);
     game({ now: { ...now, without: "old" } });
-    expect(await says()).toEqual(["Installed the mod. It's on. Zenless Zone Zero runs without mods right now", undefined]);
+    expect(await says()).toEqual(["Installed the mod and turned it on. Zenless Zone Zero runs without mods right now", undefined]);
   });
 });
 

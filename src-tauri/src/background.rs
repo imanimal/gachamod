@@ -212,7 +212,7 @@ fn hold(held: &mut Vec<serde_json::Value>, toast: serde_json::Value) {
 fn whose(toast: &serde_json::Value, here: bool, shows: bool) -> bool {
     let installed = !toast["open"].is_null() && toast["bad"] != true;
     // with the menu closed only an install goes there, since its mod still has to go on. Anything else waits for the window
-    if here { installed && toast["menu"] == true } else { installed || shows }
+    (installed || shows) && (!here || toast["menu"] == true)
 }
 
 /// The command line needs the window's page (cli.rs): made hidden when there is no window. Asked again and again until
@@ -483,6 +483,9 @@ mod tests {
         let failed = serde_json::json!({ "text": "Couldn't download Coat", "bad": true });
         // both windows: by where it was downloaded, also with the menu closed again
         assert!(whose(&msg(true), true, true) && whose(&msg(true), true, false) && !whose(&msg(false), true, true) && !whose(&failed, true, true));
+        // one that failed: where it was pressed, while somebody looks there
+        let failed_there = serde_json::json!({ "text": "Couldn't download Coat", "bad": true, "menu": true });
+        assert!(whose(&failed_there, true, true) && !whose(&failed_there, true, false));
         // gachamod's own window is closed
         assert!(whose(&msg(false), false, false) && whose(&msg(true), false, true));
         // what only has to be read waits for a window somebody looks at

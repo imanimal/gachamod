@@ -1,6 +1,6 @@
 // Tests for the GameBanana helpers that don't need a DOM: links, list parsing, update checks.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HQ_PASS, otherLooks, bestFile, filesToPick, queueDirectFile, takePickedOf, borrowedRecord, buildRequest, characterList, fileSet, isSourceFile, gbLinkTarget, hasNewerFile, hqScore, hqShape, imageToCover, kindOf, listByCreators, listMods, modPage, nameClose, neededMods, onCharacters, parseGbLink, parseSources, passwordsIn, queueModFile, topMods, updateFile, versionsOf, wordsFirst } from "./gamebanana";
+import { HQ_PASS, downloadSizes, downloadTotal, otherLooks, bestFile, filesToPick, queueDirectFile, takePickedOf, borrowedRecord, buildRequest, characterList, fileSet, isSourceFile, gbLinkTarget, hasNewerFile, hqScore, hqShape, imageToCover, kindOf, listByCreators, listMods, modPage, nameClose, neededMods, onCharacters, parseGbLink, parseSources, passwordsIn, queueModFile, topMods, updateFile, versionsOf, wordsFirst } from "./gamebanana";
 import { queue, type ModEntry, type QueueItem } from "./api";
 import type { GbFile, GbMod } from "./gamebanana";
 
@@ -339,12 +339,49 @@ describe("pages with several files", () => {
     expect(names(fileSet(page(steps), steps[0]!))).toEqual(["maid_5.rar"]);
   });
 
+  const had = (fileName: string) => ({ site: "gamebanana", modId: 9, fileId: 1, url: "", submitter: null, fileName, remoteUpdated: 10 * D });
   it("updates to the look that is installed", () => {
-    const had = (fileName: string) => ({ site: "gamebanana", modId: 9, fileId: 1, url: "", submitter: null, fileName, remoteUpdated: 10 * D });
     const m = page([f(5, "coat_blue_v2_1a2b3.zip", "", 60 * D, 3e7, 10), f(6, "coat_red_v2.zip", "", 60 * D + 60, 3e7, 900)]);
-    expect(updateFile(m, had("coat_blue.zip"))?.id).toBe(5);
-    expect(updateFile(m, had("coat_red.zip"))?.id).toBe(6);
-    expect(updateFile(m, had("something.zip"))?.id).toBe(6);
+    const of = (fileName: string) => ({ id: "m", source: had(fileName) });
+    expect(updateFile(m, of("coat_blue.zip"))?.id).toBe(5);
+    expect(updateFile(m, of("coat_red.zip"))?.id).toBe(6);
+    expect(updateFile(m, of("something.zip"))?.id).toBe(6);
+    // the other one is in already, as a mod of its own
+    expect(updateFile(m, of("something.zip"), [{ id: "n", source: { ...had("coat_red_v2.zip"), fileId: 6 } } as ModEntry])?.id).toBe(5);
+  });
+
+  it("knows what a file of shared mods has to download", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => { asked.push(url); return { ok: true, status: 200, json: async () => [{ _idRow: 7, _aFiles: [{ _idRow: 70, _sFile: "a.zip", _nFilesize: 11_100_000 }, { _idRow: 71, _sFile: "b.zip", _nFilesize: 5 }] }] }; });
+    const sizes = await downloadSizes([7, 7]);
+    vi.unstubAllGlobals();
+    expect(asked.length).toBe(1);
+    expect(downloadTotal([{ fileId: 70 }], sizes)).toBe(11_100_000);
+    // two mods of one file are one download, and one nobody knows makes the sum unknown
+    expect(downloadTotal([{ fileId: 70 }, { fileId: 70 }, { fileId: 71 }], sizes)).toBe(11_100_005);
+    expect([downloadTotal([{ fileId: 70 }, { fileId: 9 }], sizes), downloadTotal([{ fileId: null }], sizes), downloadTotal([], sizes)]).toEqual([0, 0, 0]);
+  });
+
+  // three pages as they are, each installed with its main button
+  it("never offers an add-on as the update of a whole mod", () => {
+    const pages: Array<[GbFile[], number]> = [
+      [[f(2, "icon_dcf84.rar", "Replace Old One", 40 * D, 1302145, 6471), f(1, "fox_updated_ea807.rar", "", 10 * D, 47038104, 10160)], 1],
+      [[f(1, "shop.zip", "", 10 * D, 3611129, 26661), f(2, "artworktextureoverride.ini.zip", "Throw the ini in with the first file!", 18 * D, 271, 17238)], 1],
+      [[f(3, "glow_1cf47.rar", "Put it in the mods folder to fix the abnormal glowing of hair", 12 * D + 60, 210173, 20522), f(1, "nsfw__ddeb6.rar", "NSFW ver mod", 10 * D, 274596336, 54330), f(2, "sfw.rar", "mod", 10 * D - 9000, 163769580, 10994)], 1],
+      [[f(1, "coat.zip", "Initial Release", 10 * D, 66674949, 30154), f(2, "coat_autoswitch.zip", "INI for Auto Dress Color Switch during Ultimate", 13 * D, 2176, 10639)], 1],
+    ];
+    for (const [files, best] of pages) {
+      const m = page(files), main = bestFile(m)!, source = { ...had(main.name), fileId: main.id, remoteUpdated: main.added };
+      expect(main.id).toBe(best);
+      expect(hasNewerFile({ source, installedAt: 0 }, files), main.name).toBe(false);
+      expect(updateFile(m, { id: "m", source })).toBeNull();
+    }
+    // the main file was picked, went from the page and only its icons came after: still none. A new version is one, also a small one of its name
+    const gone = { source: { ...had("coat_v1.zip"), fileId: 99 }, installedAt: 0, sizeBytes: 9e7 };
+    const icons = f(2, "coat_icons.zip", "Icons", 40 * D, 9e5), v2 = f(3, "coat_v2.zip", "", 30 * D, 1e6), fresh = f(4, "winter_coat.zip", "Fixed icons and shadows", 50 * D, 2e7);
+    expect(hasNewerFile(gone, [icons])).toBe(false);
+    expect(updateFile(page([icons, v2]), { id: "m", ...gone })?.id).toBe(3);
+    expect(updateFile(page([icons, fresh]), { id: "m", ...gone })?.id).toBe(4);
   });
 
   it("doesn't call the looks posted with a mod an update", () => {

@@ -662,7 +662,7 @@ function AiIntro() {
         <Icon name="ai" />
         <b>{t("Use a chatbot you already have")}</b>
       </div>
-      <p className="hint">{t("gachamod writes the prompt, opens the chatbot, and applies the answer with Undo. You don't need a key. It can:")}</p>
+      <p className="hint">{t("gachamod writes the prompt, opens the chatbot, and applies the answer with Undo. You don't need a key. The AI helper can:")}</p>
       <ul>
         <li>{t("Make a theme from \"navy and gold, sharp corners\"")}</li>
         <li>{t("Tidy 200 messy mod names at once")}</li>

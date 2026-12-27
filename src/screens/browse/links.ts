@@ -4,14 +4,14 @@
 // takes a link (LinkTitle.tsx), and so do Browse's search and Ctrl+K (`linkInSearch`). Owner: BROWSE area.
 import { errorText, type GameState } from "../../lib/api";
 import type { MouseEvent as ReactMouseEvent } from "react";
-import { categoryInfo, characterList, fileIdFromLink, gbLinkTarget, parseGbLink, siteName } from "../../lib/gamebanana";
+import { categoryInfo, characterList, fileIdFromLink, parseGbLink, siteName } from "../../lib/gamebanana";
 import { toolIdFromLink } from "../../lib/gbLinks";
 import { allGames, currentGame, currentRoute, emitApp, go, goIn } from "../../lib/store";
 import { toast } from "../../ui/toast";
 import { menuHandler, type MenuEntry, type MenuItem } from "../../ui/ContextMenu";
 import type { IconName } from "../../ui/Icon";
 import { openExternal, wantFiles } from "./actions";
-import { gbModOfRoute, getFilters, libIndexNow, openBrowse, openGbTool, openWithFilters, type BrowseFilters } from "./state";
+import { gbModOfRoute, getFilters, libIndexNow, openBrowse, openGbMod, openGbTool, openWithFilters, type BrowseFilters } from "./state";
 import { t } from "../../lib/i18n";
 
 const GB = "https://gamebanana.com";
@@ -115,6 +115,15 @@ export async function openBrowseLink(link: BrowseLink): Promise<string | null> {
       return null;
     }
   }
+}
+
+/** Open a link from a page or a message: what gachamod shows itself (a mod, a fixer, a creator, a category, a game's mods) opens
+ *  here, anything else in the browser. */
+export function openLink(url: string) {
+  const link = readBrowseLink(url);
+  if (!link) openExternal(url);
+  else if (link.kind === "mod") openGbMod(link.id);
+  else void openBrowseLink(link).then((why) => { if (why) openExternal(url); });
 }
 
 // ── a link in a search ──
@@ -232,7 +241,7 @@ export function pageMenu(e: ReactMouseEvent, within: string, items: () => MenuEn
   const href = a?.getAttribute("data-href");
   if (a && href) {
     menuHandler(() => [
-      { label: t("Open link"), icon: gbLinkTarget(href) ? "browse" : "external", title: href, onClick: () => a.click() },
+      { label: t("Open link"), icon: readBrowseLink(href) ? "browse" : "external", title: href, onClick: () => a.click() },
       { label: t("Copy link"), icon: "link", onClick: () => copyLink(href) },
     ])(e);
     return;

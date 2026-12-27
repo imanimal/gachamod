@@ -9,14 +9,29 @@ import { useModsReload } from "../screens/ingame/reloadLine";
 import { reloadShortcutPref } from "../lib/prefs";
 import { go, reloadKeyOf } from "../lib/store";
 import { gameName, loadsItself } from "../lib/games";
+import { restartWithMods } from "../screens/home/PlayButton";
 import { t } from "../lib/i18n";
 import type { GameState } from "../lib/api";
 
 export function ReloadWaiting() {
   const games = useReloadWaiting();
   const g = games[0];
-  if (loadsItself(g)) return <span className="tb-act" aria-live="polite" title={t("{game} reads mods when it starts. Close it and press Play to see your changes", { game: gameName(g!) })}><Icon name="refresh" /><span className="tb-act-t">{t("Shows at the next start")}</span></span>;
+  if (g && loadsItself(g)) return <AtStart game={g} />;
   return g ? <Chip game={g} /> : null;
+}
+
+/** A game that only reads its mods as it starts: closing it is a question of its own, so the line opens a menu with that. */
+function AtStart({ game }: { game: GameState }) {
+  const items = () => [
+    { label: t("Close it and play"), icon: "refresh" as const, onClick: () => void restartWithMods(game.id) },
+    { label: t("Switch skins in game"), icon: "settings" as const, onClick: () => go({ view: "settings", section: "ingame" }) },
+  ];
+  return (
+    <button type="button" className="tb-act" aria-live="polite" aria-haspopup="menu" title={t("{game} reads mods when it starts. Close it and press Play to see your changes", { game: gameName(game) })}
+      onClick={(e) => openMenu(e.currentTarget, items())} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu({ x: e.clientX, y: e.clientY }, items()); }}>
+      <Icon name="refresh" /><span className="tb-act-t">{t("Shows at the next start")}</span>
+    </button>
+  );
 }
 
 function Chip({ game }: { game: GameState }) {

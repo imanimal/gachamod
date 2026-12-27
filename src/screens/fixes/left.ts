@@ -27,4 +27,4 @@ export function manyFixed(game: GameId, ids: string[]): string {
 }
 
 /** The way to what is left in one mod. */
-export const seeLeft = (modId: string, left: number): ToastAction | undefined => (left ? { label: tn(left, "See the other one", "See the other {n}"), run: () => openProblemOf(modId) } : undefined);
+export const seeLeft = (game: GameId, modId: string, left: number): ToastAction | undefined => (left ? { label: tn(left, "See the other one", "See the other {n}"), run: () => openProblemOf(modId, game) } : undefined);

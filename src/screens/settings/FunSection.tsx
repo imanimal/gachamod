@@ -35,8 +35,8 @@ export function FunSection() {
         </SetRow>
         <SetRow id="set-pull" label={t("{pull} button", { pull: word })}
           tip={pull && pulls
-            ? t("Takes the place of Surprise me in Browse and on Home. It opens a random mod: 3 star for a recent one, 4 star for a well liked one, 5 star for one of the most liked. Every {pity}th pull without a 5 star is one ({pulls} so far)", { pity: PULL_PITY, pulls })
-            : t("Takes the place of Surprise me in Browse and on Home. It opens a random mod: 3 star for a recent one, 4 star for a well liked one, 5 star for one of the most liked. Every {pity}th pull without a 5 star is one", { pity: PULL_PITY })}>
+            ? t("Takes the place of Surprise me in Browse and on Home and opens a random mod: 3 star for a recent one, 4 star for a well liked one, 5 star for one of the most liked. Every {pity}th pull without a 5 star is one ({pulls} so far)", { pity: PULL_PITY, pulls })
+            : t("Takes the place of Surprise me in Browse and on Home and opens a random mod: 3 star for a recent one, 4 star for a well liked one, 5 star for one of the most liked. Every {pity}th pull without a 5 star is one", { pity: PULL_PITY })}>
           <Toggle checked={pull} onChange={(v) => void pullPref.set(v, v ? t("Turned on the {pull} button", { pull: word }) : t("Turned off the {pull} button", { pull: word }))} />
         </SetRow>
         <SetRow id="set-seasonal" label={t("Seasonal touches")} tip={t("Snow, bats, petals or paper lanterns drift over the window, drawn to match the theme. They fade around the pointer and while you're in another window. By the date: Halloween from 24 October, winter from 20 December to 2 January, Lunar New Year for two weeks, Valentine's Day on 14 February. Only the decorations along the edges stay while Theme background motion is off")}>
@@ -79,7 +79,7 @@ function PlayTimeRow() {
   };
   return (
     <SetRow id="set-playtime" label={t("Count play time")} hint={counted || undefined}
-      tip={t("Adds up the hours each game is open, even while gachamod runs in the background. It stays on this PC and is never sent. Turning it off keeps what is already counted")}>
+      tip={t("Adds up the hours each game is open, even while gachamod runs in the background. The count stays on this PC and is never sent. Turning it off keeps what is already counted")}>
       <span className="set-btns">
         <Button size="sm" variant="ghost" icon="trash" disabled={!secs} onClick={() => void reset()}
           title={secs ? t("Erases the {hours} h counted so far", { hours: hours(secs) }) : t("Nothing is counted yet")}>{t("Reset play time")}</Button>

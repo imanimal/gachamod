@@ -344,7 +344,7 @@ export function Archive({ game, tabs }: { game: GameId; tabs: ReactNode }) {
       {askAll && items && (
         <Confirm danger yes={t("Empty trash")} title={tn(items.length, "Delete all {n} removed mod?", "Delete all {n} removed mods?")}
           onYes={() => drop(items, true, mode === "recycle")} onClose={() => setAskAll(false)}>
-          {t("This deletes their files still on your PC and their saved settings, so Download again can't bring them back as they were. It can't be undone.")}
+          {t("This deletes their files still on your PC and their saved settings, so Download again can't bring them back as they were. There's no undo.")}
           {mode === "recycle" && items.some(unsourced) && <>{" "}{t("Files of mods that aren't on GameBanana go to the Recycle Bin instead.")}</>}
         </Confirm>
       )}

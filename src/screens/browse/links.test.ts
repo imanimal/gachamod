@@ -1,10 +1,31 @@
 // Tests for the links Browse reads from its address field (a mod page's name): every GameBanana shape it opens, and
 // what it turns down.
-import { describe, expect, it } from "vitest";
-import { gbCategoryUrl, gbGameModsUrl, gbMemberUrl, gbModUrl, isPaste, linkInSearch, readBrowseLink } from "./links";
+import { describe, expect, it, vi } from "vitest";
+import { gbCategoryUrl, gbGameModsUrl, gbMemberUrl, gbModUrl, isPaste, linkInSearch, openLink, readBrowseLink } from "./links";
 import { registerBrowseCommands } from "./commands";
 import { commandSources } from "../../lib/search";
-import type { GameState } from "../../lib/api";
+import { shell, type GameState } from "../../lib/api";
+
+const went = vi.hoisted(() => [] as Array<{ modId?: number; toolId?: number; user?: number }>);
+vi.mock("../../lib/store", async (real) => ({ ...(await real<object>()), go: (r: object) => { went.push(r); } }));
+
+describe("openLink, a link on a page or in a message", () => {
+  it("opens what gachamod shows itself, and the browser for the rest", async () => {
+    const out = vi.spyOn(shell, "openUrl").mockResolvedValue();
+    openLink("https://gamebanana.com/mods/527935");
+    expect(went.pop()?.modId).toBe(527935);
+    openLink("https://gamebanana.com/tools/24821");
+    expect(went.pop()?.toolId).toBe(24821);
+    openLink("https://gamebanana.com/members/1994459");
+    expect(went.pop()?.user).toBe(1994459);
+    expect(out).not.toHaveBeenCalled();
+    // a game gachamod doesn't have, and a tutorial, which it doesn't show
+    openLink("https://gamebanana.com/mods/games/1");
+    openLink("https://gamebanana.com/tuts/19132");
+    await vi.waitFor(() => expect(out.mock.calls.map((c) => c[0])).toEqual(["https://gamebanana.com/tuts/19132", "https://gamebanana.com/mods/games/1"]));
+    out.mockRestore();
+  });
+});
 
 describe("readBrowseLink", () => {
   it("reads mod links in every shape, and a bare mod id", () => {

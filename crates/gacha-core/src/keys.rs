@@ -1857,7 +1857,11 @@ fn find_clashes(mods: &[ModEntry]) -> Vec<KeyClash> {
             }
         }
     }
-    let same_char = |a: &ClashKey, b: &ClashKey| match (&a.character, &b.character) { (Some(x), Some(y)) => x.eq_ignore_ascii_case(y), _ => false };
+    let of = |id: &str| mods.iter().find(|m| m.id == id);
+    // two looks of a character are never on screen at once, like two characters
+    let apart: std::cell::RefCell<HashMap<(String, String), bool>> = Default::default();
+    let apart = |a: &ClashKey, b: &ClashKey| *apart.borrow_mut().entry((a.mod_id.clone(), b.mod_id.clone())).or_insert_with(|| of(&a.mod_id).zip(of(&b.mod_id)).is_some_and(|(x, y)| crate::library::never_together(x, y)));
+    let same_char = |a: &ClashKey, b: &ClashKey| match (&a.character, &b.character) { (Some(x), Some(y)) => x.eq_ignore_ascii_case(y) && !apart(a, b), _ => false };
     // union-find over lines that clash for real
     let mut parent: Vec<usize> = (0..lines.len()).collect();
     fn root(p: &mut [usize], mut i: usize) -> usize { while p[i] != i { p[i] = p[p[i]]; i = p[i]; } i }

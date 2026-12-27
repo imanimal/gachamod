@@ -37,12 +37,13 @@ export function ShortcutGroups({ game }: { game?: GameId | null }) {
 /** The keys while the game runs, as this game has them, with the way to change them. */
 function InGame({ game }: { game: GameId }) {
   const info = useLive(game);
-  const { list } = useKeyList(game);
+  const { list, error, reload } = useKeyList(game);
   const open = () => { setHelpOpen(false); go({ view: "settings", section: "menu-keys" }); };
   return (
     <>
       <h3 className="sub-h">{t("In game")}</h3>
-      {!info || !list ? <Waiting what={t("Reading the game's keys")} />
+      {!list && error ? <p className="hint row"><span>{t("Couldn't read the key list: {error}", { error })}</span><Button size="sm" icon="refresh" onClick={() => reload()}>{t("Try again")}</Button></p>
+        : !info || !list ? <Waiting what={t("Reading the game's keys")} />
         : <KeyRows rows={gameShortcuts({ menu: info.all ? info.menu.key : undefined, list: list.settings.on && list.available ? list.settings.key : undefined, reload: loadsItself(game) ? undefined : reloadKeyOf(game) })} />}
       {info?.all && (
         <>

@@ -74,8 +74,8 @@ export function ModDetail({ game, m, mods, group, state, ring, trouble, onTroubl
       {m.notes && <p className="ov-notes">{m.notes}</p>}
       <div className="ov-detail-a">
         {!!m.source?.modId && <Button size="sm" icon="browse" onClick={() => openGbMod(m.source!.modId)}
-          title={t("The mod's page on GameBanana: pictures, description, files, and comments")}>{t("GameBanana page")}</Button>}
-        {m.hasKeys && <Button size="sm" icon="keyboard" onClick={onKeys} title={t("It has keys that change parts of it while you play. Click to see them")}>{t("Show keys")}</Button>}
+          title={t("The mod's page on GameBanana: pictures, description, files, and comments")}>{t("Open mod page")}</Button>}
+        {m.hasKeys && <Button size="sm" icon="keyboard" onClick={onKeys} title={t("This mod has keys that change parts of it while you play. Click to see them")}>{t("Show keys")}</Button>}
         <Button size="sm" icon="expand" onClick={onApp} title={t("The mod's page in the main gachamod window: files, keys, and options")}>{t("Open in gachamod")}</Button>
         <Button size="sm" variant="ghost" icon="flag" onClick={onWrong} title={t("Tell me what doesn't work. You see everything that's sent first")}>{t("This doesn't work")}</Button>
       </div>

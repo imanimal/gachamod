@@ -298,7 +298,7 @@ function PillView({ pill, n }: { pill: Pill; n: number }) {
         <span aria-hidden="true">{far}{n > 1 ? ` (${n})` : ""}{works && s >= 3 ? ` (${seconds(s)})` : ""}</span>
         {works && s * 1000 >= STUCK_MS && pill.hold && <span className="pill-hold">{pill.hold}</span>}
       </span>
-      {works && <button type="button" className="toast-x" aria-label={t("Hide")} title={t("Hide this. It goes on, and the title bar shows it")} onClick={() => hidePill(pill.id)}><Icon name="x" size={12} /></button>}
+      {works && <button type="button" className="toast-x" aria-label={t("Hide")} title={t("Hide this. The work goes on, and the title bar shows it")} onClick={() => hidePill(pill.id)}><Icon name="x" size={12} /></button>}
     </div>
   );
 }

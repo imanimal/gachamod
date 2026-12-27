@@ -22,6 +22,8 @@ export interface InstallMeta {
   says?: string;
   /** The page says to put the files into another mod's folder. */
   intoOther?: boolean;
+  /** The player wants files once more that are in Mods already. */
+  again?: boolean;
   /** Passwords the page gives for its archives. */
   passwords?: string[];
 }

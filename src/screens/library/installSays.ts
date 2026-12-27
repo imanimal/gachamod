@@ -6,7 +6,7 @@ import { t, tb } from "../../lib/i18n";
 import { stillNeeds } from "../../lib/reload";
 import { viewMod } from "../../lib/toastGo";
 import { toast } from "../../ui/toast";
-import { putBack, withUndo } from "../downloads/nextStep";
+import { installAgain, putBack, withUndo } from "../downloads/nextStep";
 import { afterInstall, installAction, sayNowUsing } from "./afterInstall";
 
 /** Says it and does what comes after. False: it isn't about a mod that went in. */
@@ -15,6 +15,7 @@ export function sayInstall(p: ToastEvent): boolean {
   if (!o || p.bad) return false;
   if (p.installed?.length) { void afterInstall(p.text, o.game, p.installed, p.asSent, o.page); return true; }
   if (p.replaced) { void sayNowUsing(p.text, o, p.replaced); return true; }
+  if (p.here) { void say(p, [], [viewMod(o.game, o.modId, o.page), installAgain(p.here)], Promise.resolve(null)); return true; }
   const undo = p.undo ? putBack(o.game, p.undo, t("Put the mod's own files back")) : undefined;
   void say(p, [undo], [viewMod(o.game, o.modId, o.page)], stillNeeds(o.game));
   return true;

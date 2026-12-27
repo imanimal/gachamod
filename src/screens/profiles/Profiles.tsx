@@ -153,7 +153,7 @@ export function Profiles() {
             </Empty>
           ) : page === null ? (
             <Empty icon="profiles" title={t("That profile is gone")} actions={<Button variant="primary" onClick={() => go("profiles")}>{t("All profiles")}</Button>}>
-              {undoable ? t("It was deleted. Undo (Ctrl+Z) brings it back.") : t("It was deleted.")}
+              {undoable ? t("This profile was deleted. Undo (Ctrl+Z) brings it back.") : t("This profile was deleted.")}
             </Empty>
           ) : <ProfilePage key={page.id} game={gid} p={page} chars={chars} busy={busy === page.id} onSwitch={() => pick(page)} onEdit={(f) => open(page, f)}
             renaming={titleEdit} onRenaming={setTitleEdit} />}

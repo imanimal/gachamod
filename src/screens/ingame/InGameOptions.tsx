@@ -31,7 +31,7 @@ export function InGameOptions({ game, modId }: { game: GameId; modId: string }) 
             title={t("Opens Settings › In game, with every live character")}>{t("View live skins")}</Button>
           <span className="grow" />
           <Button size="sm" variant="ghost" icon="x" disabled={busy} onClick={() => void run(() => stopLive(game, [modId], me.name))}
-            title={showing ? t("It stays on and always shows") : t("It's turned off")}>{t("Stop switching")}</Button>
+            title={showing ? t("The mod stays on and always shows") : t("The mod is turned off")}>{t("Stop switching")}</Button>
         </div>
       </Panel>
     );

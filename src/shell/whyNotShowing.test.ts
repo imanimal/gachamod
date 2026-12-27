@@ -62,7 +62,7 @@ describe("the mod", () => {
   });
   it("waits for a reload, or for the next start where the game reads mods only then", () => {
     expect(ofMod(facts(mod("Maid"), { waits: true }))).toEqual([["Zenless Zone Zero hasn't loaded your last changes yet. Press F10 in the game", "Load them now"]]);
-    expect(ofMod(facts(mod("Maid"), { waits: true, game: game({ id: "sp", name: "Silver Palace", xxmi: false }) }))).toEqual([["Silver Palace reads mods when it starts. Close it and press Play to see your changes", "Close the game"]]);
+    expect(ofMod(facts(mod("Maid"), { waits: true, game: game({ id: "sp", name: "Silver Palace", xxmi: false }) }))).toEqual([["Silver Palace reads mods when it starts. Close it and press Play to see your changes", "Close it and play"]]);
   });
   it("is for somebody the game doesn't show now", () => {
     expect(ofMod(facts(mod("Maid"), { onScreen: ["Jane Doe"] }))[0]![0]).toBe("Ellen Joe isn't on screen in the game now. Put them in your team and switch to them");

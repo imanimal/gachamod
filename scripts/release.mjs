@@ -107,7 +107,7 @@ if (sign && (promote || unsigned || bump || notes !== null)) fail(`--sign builds
 const meta = (k) => ({ kind: k, force, published: Math.floor(Date.now() / 1000) });
 
 // what the notes say to people who have gachamod already
-const itself = (update) => `If you already have gachamod, you don't need to download anything. It gets this version in the background and installs it when you close the app. \`${update}\` is the file it downloads.`;
+const itself = (update) => `Already have gachamod? You don't need to do anything. This version downloads by itself and installs when you close the app (\`${update}\` is that download).`;
 const byHand = "If you already have gachamod, download this one too. Your copy doesn't get this version by itself yet. Your mods and settings stay.";
 const byHandOnce = "If you already have gachamod, download this one too. Your copy can't update to this version by itself, only from this one on. Your mods and settings stay.";
 
@@ -326,7 +326,7 @@ const sha = run("git", ["rev-parse", "HEAD"]).out;
 const body = join(out, "notes.md");
 writeFileSync(body, `${notes}
 
-Download \`gachamod-setup.exe\` and run it. The installer isn't code-signed, so Windows may say it protected your PC. Click More info, then Run anyway.
+Download \`gachamod-setup.exe\` and run it. Click More info, then Run anyway if Windows warns you.
 
 ${unsigned ? byHand : newKey ? byHandOnce : itself(update)}
 `);

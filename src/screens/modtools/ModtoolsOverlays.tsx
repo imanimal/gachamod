@@ -6,9 +6,9 @@ import { held, inTauri } from "../../lib/tauri";
 import { allGames, emitApp, onApp, useGameId, useGames } from "../../lib/store";
 import {
   dialogs, errorEnglish, errorKind, errorText, fileUrl, library, PACK_EXT, packs, shell,
-  type ExportPlan, type GameId, type GoesOff, type ImportOptions, type PackFiles, type PackInto, type PackOnly, type PackPreview, type PackPreviewMod, type PackScope, type PlanMod, type Profile,
+  type ExportPlan, type FolderPlan, type GameId, type GoesOff, type ImportOptions, type PackFiles, type PackInto, type PackOnly, type PackPreview, type PackPreviewMod, type PackScope, type PackShape, type PlanMod, type Profile,
 } from "../../lib/api";
-import { modThumbs } from "../../lib/gamebanana";
+import { downloadSizes, downloadTotal, modThumbs } from "../../lib/gamebanana";
 import { useAdult } from "../../lib/adult";
 import { onWindows } from "../../lib/platform";
 import { gameName, gameShort } from "../../lib/games";
@@ -29,6 +29,7 @@ import { ProblemsNow } from "../fixes/ProblemsNow";
 import { setOn } from "../library/actions";
 import { switchTo } from "../profiles/actions";
 import { loadProfiles, profilesChanged } from "../profiles/data";
+import { PackFolders } from "./PackFolders";
 import { PackPick, type PackFilter, type PackMod } from "./PackPick";
 import { PutInto } from "./PutInto";
 import "./modtools.css";
@@ -74,6 +75,9 @@ function useStop(busy: boolean): { stop: () => void; stopping: boolean } {
   return { stopping, stop: () => { setStopping(true); packs.stop().catch((e) => { setStopping(false); toast(errorText(e), true); }); } };
 }
 
+/** The bar of a job comes at the end of a window that can be longer than the screen. */
+const intoView = (el: HTMLElement | null) => { el?.scrollIntoView({ block: "nearest" }); };
+
 function useMounted() {
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
@@ -108,6 +112,11 @@ function PackExport({ job, onClose }: { job: ExportJob; onClose: () => void }) {
   const [title, setTitle] = useState("");
   const titled = useRef(false);
   const [files, setFiles] = useState<PackFiles>("links");
+  const [shape, setShape] = useState<PackShape>("gmod");
+  /** The manager a .zip or folder is for. */
+  const [to, setTo] = useState("");
+  /** Its folders, and the choices they were worked out for. */
+  const [folders, setFolders] = useState<{ plan: FolderPlan; key: string } | null>(null);
   const [vars, setVars] = useState(true);
   const [only, setOnly] = useState<PackOnly>("");
   const [withProfiles, setWithProfiles] = useState(true);
@@ -138,32 +147,48 @@ function PackExport({ job, onClose }: { job: ExportJob; onClose: () => void }) {
     return () => { stale = true; };
   }, [which, live]);
 
+  // a .gmod file is for gachamod; the other two are for anybody, and hold one game
+  const open = shape !== "gmod";
+  const foldersKey = open && plan?.mods ? JSON.stringify({ ...which, to }) : null;
+  useEffect(() => {
+    if (!foldersKey) return;
+    let stale = false;
+    packs.folders({ ...which, to, includeVars: false }).then((p) => { if (live.current && !stale) setFolders({ plan: p, key: foldersKey }); })
+      .catch((e) => { if (live.current && !stale) toast(errorText(e), true); });
+    return () => { stale = true; };
+  }, [foldersKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const what = (() => {
     if (!plan) return "";
-    const mods = tn(plan.mods, "{n} mod", "{n} mods");
-    const parts = plan.profiles ? t("{mods} and {profiles}", { mods, profiles: tn(plan.profiles, "{n} profile", "{n} profiles") }) : mods;
+    const mods = tn(open && folders ? folders.plan.mods : plan.mods, "{n} mod", "{n} mods");
+    const parts = plan.profiles && !open ? t("{mods} and {profiles}", { mods, profiles: tn(plan.profiles, "{n} profile", "{n} profiles") }) : mods;
     if (job.scope === "all") return t("{what} from {games}", { what: parts, games: tn(plan.games.length, "{n} game", "{n} games") });
     return g ? t("{what} for {game}", { what: parts, game: gameName(g) }) : parts;
   })();
 
   const save = async () => {
     if (!plan) return;
-    const name = `${fileName(title)}.${PACK_EXT}`;
+    const ext = open ? "zip" : PACK_EXT;
+    const name = shape === "folder" ? fileName(title) : `${fileName(title)}.${ext}`;
     let dest: string | null;
-    try { dest = await dialogs.saveFile({ title: t("Save as"), defaultPath: name, extensions: [PACK_EXT] }); }
-    catch (e) { toast(errorText(e), true); return; }
+    try {
+      if (shape === "folder") {
+        const at = await dialogs.pickFolder(t("Where to make the folder \"{name}\"", { name }));
+        dest = at && `${at.replace(/[\\/]+$/, "")}${at.includes("\\") ? "\\" : "/"}${name}`;
+      } else dest = await dialogs.saveFile({ title: t("Save as"), defaultPath: name, extensions: [ext] });
+    } catch (e) { toast(errorText(e), true); return; }
     if (!dest && !inTauri()) dest = `C:\\Users\\Player\\Documents\\${name}`;
     if (!dest || !live.current) return;
     setBusy(true);
     try {
-      const r = await packs.export({ ...which, files, includeVars: vars, skipNotes: !withNotes, title: title.trim() || null, dest });
+      const r = await packs.export({ ...which, files: open ? shape : files, to, includeVars: vars, skipNotes: !withNotes, title: title.trim() || null, dest });
       const show = { label: t("Show in folder"), run: () => { shell.revealPath(r.path).catch((e) => toast(errorText(e), true)); } };
       const copy = { label: t("Copy file"), run: () => packs.copy(r.path).then(() => { toast(t("Copied the file. Paste it in a chat with Ctrl+V")); }, (e) => { toast(errorText(e), true); }) };
-      const said = t("Saved the file ({size})", { size: formatBytes(r.size) });
-      if (onWindows) toast(said, false, copy, show); else toast(said, false, show);
+      const said = shape === "folder" ? t("Saved the folder ({size})", { size: formatBytes(r.size) }) : t("Saved the file ({size})", { size: formatBytes(r.size) });
+      if (onWindows && shape !== "folder") toast(said, false, copy, show); else toast(said, false, show);
       if (live.current) onClose();
     } catch (e) {
-      if (errorKind(e) === "cancelled") toast(t("Stopped. No file was saved"), "info"); else toast(errorText(e), true);
+      if (errorKind(e) === "cancelled") toast(open ? t("Stopped. Nothing was saved") : t("Stopped. No file was saved"), "info"); else toast(errorText(e), true);
       if (live.current) setBusy(false);
     }
   };
@@ -196,6 +221,15 @@ function PackExport({ job, onClose }: { job: ExportJob; onClose: () => void }) {
         ? t("Up to {size}. None of these mods have a GameBanana link, so their files go in.", { size })
         : t("Up to {size}.", { size });
   const big = !!est && est.size > SMALL_FILE && files !== "links";
+  const shapes: Array<{ value: PackShape; label: string; title: string }> = [
+    { value: "gmod", label: t(".gmod file"), title: t("For somebody with gachamod. Links or files, with your options and profiles if you like") },
+    { value: "zip", label: t("ZIP"), title: t("For anybody. The mods' files in one .zip, in a folder for each character") },
+    { value: "folder", label: t("Folder"), title: t("The same as a folder on this PC, to put into another mod manager") },
+  ];
+  const ready = folders && folders.key === foldersKey ? folders.plan : null;
+  const openSize = ready ? formatBytes(ready.size) : "";
+  const tooBig = shape === "zip" && !!ready && ready.size > SMALL_FILE;
+  const openNote = !ready ? "" : shape === "zip" ? t("Up to {size}.", { size: openSize }) : t("About {size}.", { size: openSize });
   const choices = !plan ? [] : ([
     plan.linked > 0 && { value: "links", label: t("Links only"), title: t("GameBanana links and your settings, the smallest file. Files you changed by hand stay here") },
     plan.linked > 0 && plan.unlinked > 0 && { value: "unlinked", label: t("Links + files"), title: t("Links for GameBanana mods, and the files of mods without a link") },
@@ -209,7 +243,7 @@ function PackExport({ job, onClose }: { job: ExportJob; onClose: () => void }) {
     { value: "on", label: t("On ({n})", { n: plan.allOn }), title: tn(plan.allOn, "Only the {n} mod that is turned on", "Only the {n} mods that are turned on") },
     { value: "off", label: t("Off ({n})", { n: plan.allOff }), title: tn(plan.allOff, "Only the {n} mod that is turned off", "Only the {n} mods that are turned off") },
   ];
-  const canSkipProfiles = !!plan && (job.scope === "game" || job.scope === "all") && plan.allProfiles > 0;
+  const canSkipProfiles = !!plan && !open && (job.scope === "game" || job.scope === "all") && plan.allProfiles > 0;
   // the plan is asked again after each pick; the rows stay the same ones while the mods are
   const kept = useRef<PlanMod[]>([]);
   if (plan && (plan.list.length !== kept.current.length || plan.list.some((m, i) => m.id !== kept.current[i]!.id))) kept.current = plan.list;
@@ -218,35 +252,45 @@ function PackExport({ job, onClose }: { job: ExportJob; onClose: () => void }) {
     key: m.id, game: m.game, name: m.name, character: m.character, usable: true, size: m.size, gbModId: m.gbModId,
     src: adult({ id: m.gbModId, name: m.name, nsfw: m.nsfw, own: m.id }) === "show" ? fileUrl(m.preview) ?? null : null,
     tags: <>
-      {m.gbModId === null && <Badge tone={files === "links" ? "warn" : "muted"} title={files === "links" ? t("Goes in by name only. Pick Links + files to send the files too") : t("No GameBanana link, so the files go in")}>{t("No link")}</Badge>}
+      {m.gbModId === null && <Badge tone={files === "links" && !open ? "warn" : "muted"} title={open ? undefined : files === "links" ? t("Goes in by name only. Pick Links + files to send the files too") : t("No GameBanana link, so the files go in")}>{t("No link")}</Badge>}
       {!m.enabled && job.scope !== "profile" && <Badge tone="muted">{t("Off")}</Badge>}
     </>,
-  })), [list, adult, files, job.scope]);
+  })), [list, adult, files, open, job.scope]);
   const picked = useMemo(() => new Set(list.filter((m) => !leave.has(m.id)).map((m) => m.id)), [list, leave]);
 
   return (
     <Dialog title={heading} icon="share" onClose={onClose} className="pack-dialog pack-export"
-      locked={busy ? t("Saving the file") : undefined}
+      locked={busy ? (shape === "folder" ? t("Saving the folder") : t("Saving the file")) : undefined}
       footer={<>
         {plan && plan.linked > 0 && (
           <Button variant="ghost" icon="copy" disabled={busy} onClick={copyLinks} title={t("Copy the GameBanana links as text, to paste in a chat")}>{t("Copy links")}</Button>
         )}
         <span className="grow" />
         <Button variant="ghost" onClick={busy ? stop : onClose} disabled={stopping}>{t("Cancel")}</Button>
-        <Button variant="primary" icon="export" busy={busy} disabled={!plan?.mods || !title.trim()} onClick={() => void save()}
-          title={plan && !plan.mods ? t("Pick at least one mod first") : plan && !title.trim() ? t("Give the pack a name first") : undefined}>{t("Save as...")}</Button>
+        <Button variant="primary" icon={shape === "folder" ? "folder" : "export"} busy={busy} disabled={!plan?.mods || !title.trim() || (open && !ready?.mods)} onClick={() => void save()}
+          title={plan && !plan.mods ? t("Pick at least one mod first") : plan && !title.trim() ? t("Give the pack a name first") : undefined}>{shape === "folder" ? t("Pick a place...") : t("Save as...")}</Button>
       </>}>
       {!plan ? (
         <div className="pack-body stack" aria-busy="true"><Skeleton h="1.2rem" w="60%" /><Skeleton h="2.4rem" /><Skeleton h="2.4rem" /></div>
       ) : (
         <div className="pack-body stack">
-          <p className="pack-what">{t("{what}, in one .gmod file. The other PC needs gachamod to open it.", { what })}</p>
+          {plan.games.length === 1 && (
+            <div className="pack-files">
+              <span className="field-l">{t("Share as")}</span>
+              <Segmented<PackShape> label={t("Share as")} value={shape} onChange={setShape} options={shapes} disabled={busy} />
+            </div>
+          )}
+          <p className="pack-what">{shape === "zip" ? t("{what}, in one ZIP. Works without gachamod, in other mod managers too.", { what })
+            : shape === "folder" ? t("{what}, in one folder. Works without gachamod, in other mod managers too.", { what })
+            : t("{what}, in one .gmod file. The other PC needs gachamod to open it.", { what })}</p>
+          {open && plan.mods > 0 && (!ready ? <Skeleton h="1.2rem" w="30%" />
+            : <p className={`hint pack-size${tooBig ? " pack-big" : ""}`}>{tooBig ? t("{note} Over 20 MB, so it may not fit in a Discord message.", { note: openNote }) : openNote}</p>)}
           <TextField label={t("Title")} value={title} onChange={(v) => { titled.current = true; setTitle(v); }} placeholder={t("Ellen skins")} disabled={busy} />
           {(mixed || plan.list.length > 1) && (
             <div className="pack-files">
               <span className="field-l">{t("Which mods")}</span>
               <div className="pack-which row">
-                {mixed && <Segmented<PackOnly> label={t("Which mods")} value={only} onChange={setOnly} options={onlyChoices} />}
+                {mixed && <Segmented<PackOnly> label={t("Which mods")} value={only} onChange={setOnly} options={onlyChoices} disabled={busy} />}
                 {plan.list.length > 1 && (
                   <Button size="sm" variant="ghost" icon="list" iconRight={choosing ? "up" : "down"} aria-expanded={choosing} disabled={busy} onClick={() => setChoosing(!choosing)}
                     title={t("Leave mods out one by one, and see which have no GameBanana link")}>{t("Choose mods")}</Button>
@@ -262,20 +306,22 @@ function PackExport({ job, onClose }: { job: ExportJob; onClose: () => void }) {
             <Toggle checked={withProfiles} onChange={setWithProfiles} disabled={busy} label={t("Include profiles")}
               title={t("Your profiles, each with only the mods in this file. Opening the file makes them on the other PC")} />
           )}
-          <div className="pack-files">
+          {open && plan.mods > 0 && <PackFolders plan={folders?.plan ?? null} to={to} onTo={setTo} stale={!ready} disabled={busy} />}
+          {open && plan.mods > 0 && <p className="hint pack-size">{t("A text file inside names each mod's author and page. Ask the authors before you put their files online.")}</p>}
+          {!open && <div className="pack-files">
             <span className="field-l">{t("What goes in the file")}</span>
             {choices.length > 1 && <Segmented<PackFiles> label={t("What goes in the file")} value={files} onChange={setFiles} options={choices} />}
             <p className={`hint${big ? " pack-big" : ""}`}>
               {big ? t("{note} Over 20 MB, so it may not fit in a Discord message.", { note }) : note}
             </p>
-          </div>
-          <Toggle checked={vars} onChange={setVars} disabled={busy} label={t("Include options and key changes")}
-            title={t("The jacket, colour, and other picks made with each mod's toggles, and keys you rebound or turned off.")} />
-          {plan.noted > 0 && (
+          </div>}
+          {!open && <Toggle checked={vars} onChange={setVars} disabled={busy} label={t("Include options and key changes")}
+            title={t("The jacket, colour, and other picks made with each mod's toggles, and keys you rebound or turned off.")} />}
+          {!open && plan.noted > 0 && (
             <Toggle checked={withNotes} onChange={setWithNotes} disabled={busy} label={t("Include your notes, tags and favourites")}
               title={t("What you wrote about these mods and how you sorted them. Whoever opens the file can read it")} />
           )}
-          {busy && <Progress value={progress} label={t("Saving")} />}
+          {busy && <div ref={intoView}><Progress value={progress} label={t("Saving")} /></div>}
         </div>
       )}
     </Dialog>
@@ -312,6 +358,8 @@ function PackImport({ path, onClose }: { path: string; onClose: () => void }) {
   // null until the player says: where nothing is on, switching takes nothing away
   const [switchNow, setSwitchNow] = useState<boolean | null>(null);
   const [thumbs, setThumbs] = useState<Map<number, string>>(new Map());
+  /** What GameBanana says the downloads take, by file. */
+  const [sizes, setSizes] = useState<ReadonlyMap<number, number>>(new Map());
   const [busy, setBusy] = useState(false);
   const progress = usePackProgress(busy);
   const { stop, stopping } = useStop(busy);
@@ -333,6 +381,14 @@ function PackImport({ path, onClose }: { path: string; onClose: () => void }) {
     });
   }, [path, live]);
 
+  useEffect(() => {
+    const ids = pack?.mods.filter((m) => m.how === "download" && m.gbModId).map((m) => m.gbModId!) ?? [];
+    if (!ids.length) return;
+    const ac = new AbortController();
+    downloadSizes(ids, ac.signal).then((found) => { if (live.current) setSizes(found); }).catch(() => {});
+    return () => ac.abort();
+  }, [pack, live]);
+
   // pictures for mods that only came as a link
   useEffect(() => {
     if (!pack) return;
@@ -345,7 +401,7 @@ function PackImport({ path, onClose }: { path: string; onClose: () => void }) {
 
   const ready = useMemo(() => new Set(pack?.games.filter((g) => g.ready).map((g) => g.game) ?? []), [pack]);
   const rows = useMemo(() => (pack?.mods ?? []).map((m): ImportMod => ({
-    m, key: String(m.index), game: m.game, name: m.name, character: m.character, usable: ready.has(m.game) && m.how !== "missing", size: m.size, gbModId: m.gbModId,
+    m, key: String(m.index), game: m.game, name: m.name, character: m.character, usable: ready.has(m.game) && m.how !== "missing", size: m.how === "download" ? sizes.get(m.fileId ?? 0) ?? 0 : m.size, gbModId: m.gbModId,
     // somebody else's mods: nothing is known about them yet, so their pictures hide like those of an own unrated mod
     src: adult({ id: m.gbModId, name: m.name, nsfw: false, own: "" }) === "show" ? fileUrl(m.preview) ?? (m.gbModId ? thumbs.get(m.gbModId) : null) ?? null : null,
     tags: <>
@@ -354,7 +410,7 @@ function PackImport({ path, onClose }: { path: string; onClose: () => void }) {
       {!m.enabled && <Badge tone="muted" title={t("Turned off in the sender's library")}>{t("Off")}</Badge>}
       {m.existing && <Badge tone="ok" title={t("The same mod is already in your library")}>{t("In library")}</Badge>}
     </>,
-  })), [pack, ready, adult, thumbs]);
+  })), [pack, ready, adult, thumbs, sizes]);
   const usable = rows.filter((m) => m.usable);
   const picked = usable.filter((m) => chosen.has(m.key)).map((m) => m.m);
   const existing = picked.filter((m) => m.existing).length;
@@ -457,7 +513,7 @@ function PackImport({ path, onClose }: { path: string; onClose: () => void }) {
       : intoName ? t("The mods stay off until you switch to {name}. What is on now stays on.", { name: intoName })
       : t("The mods come in turned off. What is on now stays on."),
   ].filter(Boolean).join(sentenceGap);
-  const fetchSize = fetched.reduce((s, m) => s + m.size, 0);
+  const fetchSize = downloadTotal(fetched, sizes);
   const howNote = !fetched.length ? "" : fetchSize
     ? tn(fetched.length, "{n} mod will download from GameBanana (about {size}).", "{n} mods will download from GameBanana (about {size}).", { size: formatBytes(fetchSize) })
     : tn(fetched.length, "{n} mod will download from GameBanana.", "{n} mods will download from GameBanana.");

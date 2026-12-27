@@ -1,0 +1,11 @@
+{
+  "name": "XX Mod Manager",
+  "about": "XX Mod Manager takes every folder in its mod folder as one mod. github.com/XiaoLinXiaoZhu/XX-Mod-Manager 29f0afc: packages/core/src/ModLoader.ts.",
+  "flat": true,
+  "games": [
+    "gi",
+    "hsr",
+    "zzz",
+    "ww"
+  ]
+}

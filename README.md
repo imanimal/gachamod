@@ -39,6 +39,8 @@ Free, for Windows 10 and 11 (Linux soon). Runs on XXMI, which gets installed for
 - **More than one mod on a character.** Mods that don't clash can stay on together.
 - **Shuffled skins.** Random skins every time you press Play, or once a day.
 - **Drag mods where you want them.** Onto a character, an outfit or a profile.
+- **Share your mods.** Send them to a friend as a ZIP or as folders, sorted the way their mod manager likes them (they don't
+  need gachamod).
 - **Get your space back.** Find duplicates and mods you never use.
 - **Looks like your game.** Genshin, Star Rail, ZZZ, WuWa, Endfield, NTE and Silver Palace all have a theme that looks like the
   game's own menus.

@@ -295,7 +295,7 @@ const DlRow = memo(function DlRow({ i, ctx, fresh, tabStop, open, speed, quietSe
   const removed = gone > 0 && mods.length === 0;
   const canReinstall = i.req.gbModId > 0 || !!i.req.localPath;
   let line = stateLine(i, speed, { downloading: aheadDownloading, installing: aheadInstalling }, quietSecs);
-  if (removed) line = gone > 1 ? t("{line}. They were removed since", { line }) : t("{line}. It was removed since", { line });
+  if (removed) line = gone > 1 ? t("{line}. They were removed since", { line }) : t("{line}. Removed since", { line });
   else if (gone > 0) line = tn(gone, "{line}. {n} of them was removed since", "{line}. {n} of them were removed since", { line });
   else if (by !== null) line = by ? t("Replaced by {file}", { file: by }) : t("Replaced by another file");
   else if (again) line = t("{line}. Installed again since", { line });

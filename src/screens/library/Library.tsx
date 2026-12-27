@@ -15,7 +15,8 @@ import { useProgress } from "../../lib/progress";
 import { currentRoute, fillRoute, patchRoute, recountMods, useGame, useRoute, type Route } from "../../lib/store";
 import { Badge, Button, Empty, Segmented } from "../../ui/kit";
 import { rosterOrder, rosterViewPref, useRoster } from "../characters/roster";
-import { OwnedDropNote, Roster, useOwnedDrop } from "../characters/RosterView";
+import { forgetRosterSearch, OwnedDropNote, Roster, useOwnedDrop } from "../characters/RosterView";
+import { forgetLists } from "../settings/ListTools";
 import { Archive } from "./Archive";
 import { Problems, problemsTip } from "./Problems";
 import { useToFix } from "../fixes/found";
@@ -68,8 +69,8 @@ export function Library() {
     if (startRead) lock(); else void modsStartPref.ready.then(lock);
     return () => { live = false; };
   }, [route]);
-  // leaving Mods resets the search and filters
-  useEffect(() => () => forgetFilters(), []);
+  // leaving Mods resets the searches and filters
+  useEffect(() => () => { forgetFilters(); forgetRosterSearch(); forgetLists("mods.trash"); }, []);
   // the Mods folder came back (found by the setup watch, picked in Settings): read it again by itself
   const found = !!game.modsDir && !game.modsMissing;
   const notSetUp = error?.kind === "not_set_up";

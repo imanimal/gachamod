@@ -74,7 +74,7 @@
   has3d: "3D 미리보기",
   hasUndo: "Ctrl+Z로 거의 다 되돌리기",
   hasSpace: "중복된 모드와 안 쓰는 모드 찾기",
-  hasShare: "라이브러리를 파일 하나로 만들어 친구에게",
+  hasShare: "모드를 파일 하나로 공유, 다른 매니저용 ZIP으로도",
   inBroken: "모드가 깨졌을 때",
   hasFind: "패치로 깨진 모드 알려 주기",
   hasFix: "고칠 수 있는 건 고치고 백업도 남기기",

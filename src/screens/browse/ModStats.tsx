@@ -87,8 +87,8 @@ export function ModStats({ mod, act, nudge, onFiles, onComments }: { mod: GbMod;
       ) : (
         <>
           <span className="gb-stat" title={tn(mod.likes, "{n} like", "{n} likes")}><Icon name="heart" />{formatCount(mod.likes)}</span>
-          {act && <span className="gb-stat" title={tn(subs, "{n} subscriber. It's your mod", "{n} subscribers. It's your mod")}><Icon name="bell" />{formatCount(subs)}</span>}
-          {act && <span className="gb-stat" title={tn(thanks, "{n} thank. It's your mod", "{n} thanks. It's your mod")}><Icon name="gift" />{formatCount(thanks)}</span>}
+          {act && <span className="gb-stat" title={tn(subs, "{n} subscriber. This is your mod", "{n} subscribers. This is your mod")}><Icon name="bell" />{formatCount(subs)}</span>}
+          {act && <span className="gb-stat" title={tn(thanks, "{n} thank. It's your mod", "{n} thanks. This is your mod")}><Icon name="gift" />{formatCount(thanks)}</span>}
         </>
       )}
       <span className="gb-stat" title={tn(mod.views, "{n} view", "{n} views")}><Icon name="eye" />{formatCount(mod.views)}</span>
@@ -140,7 +140,7 @@ function ThankBox({ anchor, mod, creator, me, again, onClose, onSent }: {
   return (
     <Popover anchor={anchor} onClose={onClose} label={t("Thank {creator}", { creator })} width="19em" align="start">
       <div ref={box} className="gb-thank">
-        <p>{again ? t("You thanked {creator} for this before. Another thanks gives them more points.", { creator }) : t("A thanks gives {creator} points on GameBanana. It can't be taken back.", { creator })}</p>
+        <p>{again ? t("You thanked {creator} for this before. Another thanks gives them more points.", { creator }) : t("A thanks gives {creator} points on GameBanana and can't be taken back.", { creator })}</p>
         {free
           ? <p className="hint">{t("Your first thanks today is free: GameBanana gives the 10 points.")}</p>
           : <Select label={t("Points to give")} value={amount} options={AMOUNTS} onChange={setAmount}

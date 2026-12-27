@@ -5,9 +5,11 @@
 // message that sends people somewhere gets a line here. A toast that carries its own place (lib/where.ts, the link
 // at the end of an Undo toast) already says where to go, so it takes no button from here. Nor does a message shown
 // on the page its button opens: "Mods folders" on Settings' Mods page would only open the page already there.
-import { errorText, shell, xxmi } from "./api";
+import { about, errorText, shell, xxmi, type GameState } from "./api";
+import { restartAsAdmin } from "./elevation";
 import { showsPage } from "./here";
-import { currentGame, currentRoute, go, type Route } from "./store";
+import { allGames, currentGame, currentRoute, go, type Route } from "./store";
+import { isMenuWindow } from "./tauri";
 import { toast, toastHelper, type ToastAction } from "../ui/toast";
 import { english, t } from "./i18n";
 import { CAN_TEST } from "./testing";
@@ -26,9 +28,19 @@ function showing(to: Route): boolean {
   return Object.entries(to).every(([k, v]) => now[k as keyof Route] === v);
 }
 
-/** The button for a message's English words: the first match, unless it opens the page showing now. */
+/** The game a "close it first" is about: the one that runs. With two open the message has to say which, so no button guesses. Not in the
+ *  menu over the game, which would go away with it. */
+function openGame(): GameState | undefined {
+  if (isMenuWindow()) return undefined;
+  const open = allGames().filter((g) => g.running);
+  return open.length === 1 ? open[0] : undefined;
+}
+const closeIt = () => { const g = openGame(); if (g) void import("../screens/home/PlayButton").then((m) => m.closeGame(g)); };
+
+/** The button for a message's English words: the first match, unless it opens the page showing now or there is nothing to close. */
 function buttonFor(en: string): ToastAction | undefined {
   const action = PLACES.find(([re]) => re.test(en))?.[1];
+  if (action?.run === closeIt && !openGame()) return undefined;
   const to = action && opens.get(action.run);
   return to && showing(to) ? undefined : action;
 }
@@ -46,7 +58,11 @@ const PLACES: Array<[RegExp, ToastAction]> = [
   [/The drive is full/i, { label: t("View storage"), run: settings("disk") }],
   [/Not enough free space/i, { label: t("View storage"), run: settings("disk") }],
   // a file in a protected folder like Program Files (error.rs io_text)
-  [/restart gachamod as administrator/i, { label: t("Run as administrator"), run: settings("set-admin") }],
+  [/restart gachamod as administrator/i, { label: t("Restart as administrator"), run: restartAsAdmin }],
+  // the database or the download list hangs: only a new start frees it
+  [/\bRestart gachamod(\.|,|$)/, { label: t("Restart gachamod"), run: () => about.relaunch().catch((e) => { toast(errorText(e), true); }) }],
+  // what can't change while the game has it open (the game closes as with Stop)
+  [/^Close the game first\b|is running\. Close it, then try again|\bClose the game or (the tool|any program) using it\b/, { label: t("Close the game"), run: closeIt }],
   [/hardware acceleration/i, { label: t("Hardware acceleration"), run: settings("set-gpu") }],
   // an update that didn't download or install (commands/app.rs)
   [/releases page on GitHub/i, { label: t("Open releases"), run: () => { shell.openUrl(RELEASES).catch((e) => { toast(errorText(e), true); }); } }],

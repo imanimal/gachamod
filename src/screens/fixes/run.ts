@@ -2,7 +2,7 @@
 // make again. A run over several cards is one Undo step and one message, and History can undo it as one too. Owner: FIXES
 // area.
 import { backups, errorText, library, modtools, type GameId, type ModBackup, type ModProblems, type Problem } from "../../lib/api";
-import { fixMods, healthNow, noteFix, recordFixes, reloadHealth, runUpdates, skippedLine, stillBroken, VIEW_MADE, type AskFixers } from "../../lib/fixes";
+import { fixMods, healthNow, noteFix, recordFixes, reloadHealth, runUpdates, skippedLine, stillBroken, viewMade, type AskFixers } from "../../lib/fixes";
 import { holdMods, holdsNow, releaseMods } from "../../lib/holds";
 import { linkToast, record, undo, worked } from "../../lib/history";
 import { stops, t, tb, tn } from "../../lib/i18n";
@@ -115,7 +115,7 @@ function report(game: GameId, how: "fix" | "try", made: Awaited<ReturnType<typeo
     noteFix(game, c.b.modId, { key: "health", label: tb(c.b.backup.label), possible: how === "try", entry, of: changed.length, tool: was?.status === "unfixable" ? was.tool ?? undefined : undefined });
   }
   void noteRun(game, changed.map((c) => c.backup.id));
-  const more: ToastAction | undefined = (only && seeLeft(only, rest)) || (lookingAt() === "history" ? undefined : VIEW_MADE);
+  const more: ToastAction | undefined = (only && seeLeft(game, only, rest)) || (lookingAt() === "history" ? undefined : viewMade(game));
   const id: number = toast(t("{text}. Undo puts the files back", { text: stops(lines) }), bad, { label: t("Undo"), run: () => worked(undo(entry, id)) }, more);
   linkToast(entry, id);
 }

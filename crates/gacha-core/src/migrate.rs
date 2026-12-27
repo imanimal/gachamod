@@ -1625,11 +1625,12 @@ fn run(db: &Shared, env: &Env, src: Source, mode: Mode) -> Result<MigrateResult>
     let pictures: HashMap<&Path, &Path> = todo.iter().filter_map(|o| Some((o.dir.as_path(), o.preview.as_deref()?))).collect();
     // what is on in Mods now: a mod from a manager's own 3DMigoto that changes the same parts would clash with it
     let own_loader = (src.folder() || matches!(src.id.as_str(), "d3dxsm" | "acgcag")) && todo.iter().any(|o| o.on && o.shown.is_none());
-    let active: HashSet<String> = if own_loader {
+    // a part -> the mod that changes it now
+    let active: HashMap<String, String> = if own_loader {
         let on: Vec<&Path> = known.iter().filter(|e| e.enabled).map(|e| Path::new(&e.path)).collect();
-        crate::ini::quick_facts_all(&on).into_iter().flat_map(|f| f.active).map(|h| h.to_lowercase()).collect()
-    } else { HashSet::new() };
-    let mut clashed = 0u32;
+        crate::ini::quick_facts_all(&on).into_iter().zip(known.iter().filter(|e| e.enabled)).flat_map(|(f, e)| f.active.into_iter().map(|h| (h.to_lowercase(), e.name.clone())).collect::<Vec<_>>()).collect()
+    } else { HashMap::new() };
+    let mut clashed: Vec<(String, String)> = Vec::new();
 
     // copying or moving the mods fills most of the bar, the rescan and the presets the rest
     let most = if todo.is_empty() { 0.0 } else { 0.7 };
@@ -1656,9 +1657,9 @@ fn run(db: &Shared, env: &Env, src: Source, mode: Mode) -> Result<MigrateResult>
             (None, _) => {
                 if let Some(twin) = Some(&o.dir).filter(|d| d.is_dir()).and_then(|d| here.twin(d)) { twins.push((o.dir.clone(), twin.to_path_buf())); continue; }
                 let on = o.on && (active.is_empty() || {
-                    let clash = o.dir.is_dir() && crate::ini::quick_facts(&o.dir).active.iter().any(|h| active.contains(&h.to_lowercase()));
-                    if clash { clashed += 1; }
-                    !clash
+                    let rival = if o.dir.is_dir() { crate::ini::quick_facts(&o.dir).active.iter().find_map(|h| active.get(&h.to_lowercase())) } else { None };
+                    if let Some(r) = rival { clashed.push((name_of(&o.dir), r.clone())); }
+                    rival.is_none()
                 });
                 let parts: Vec<&str> = o.rel.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
                 let Some((leaf, groups)) = parts.split_last() else { continue };
@@ -1922,10 +1923,13 @@ fn run(db: &Shared, env: &Env, src: Source, mode: Mode) -> Result<MigrateResult>
         1 => out.notes.push(format!("1 mod from {0} is another version of one you have, so {0} is in the name", src.name)),
         n => out.notes.push(format!("{n} mods from {0} are other versions of ones you have, so {0} is in their names", src.name)),
     }
-    match clashed {
-        0 => {}
-        1 => out.notes.push("1 mod came in off, since one that is on changes the same parts".into()),
-        n => out.notes.push(format!("{n} mods came in off, since ones that are on change the same parts")),
+    match clashed.as_slice() {
+        [] => {}
+        [(one, rival)] => out.notes.push(format!("\"{one}\" came in off, since \"{rival}\" is on and changes the same parts")),
+        all => {
+            let shown: Vec<String> = all.iter().take(4).map(|(one, rival)| format!("{one} ({rival})")).collect();
+            out.notes.push(format!("{} mods came in off. Mods that are on change the same parts, here in brackets: {}{}", all.len(), shown.join(", "), if all.len() > 4 { "…" } else { "" }));
+        }
     }
     let n = out.added.len() as u32;
     let told = out.undo.sidecars.iter().map(|b| b.sidecar.id.as_str()).collect::<HashSet<_>>().len() as u32;

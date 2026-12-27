@@ -1,0 +1,8 @@
+{
+  "name": "Peaky Mod Manager",
+  "about": "Peaky Mod Manager takes every folder in its library as one mod. github.com/Tian-W001/PeakyModManager_v3 2d6fb28: src/main/domain/modLibrary.ts loadLibrary.",
+  "flat": true,
+  "games": [
+    "zzz"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "Integrated Mod Manager",
+  "about": "IMM keeps a mod in <category>/<mod>, with GameBanana's category names, which gachamod's characters have too. github.com/jpbhatt21/integrated-mod-manager 6151048: filesys.ts categorizeDir, init.ts setCategories.",
+  "none": "Uncategorized",
+  "gamebanana": true,
+  "games": [
+    "gi",
+    "hsr",
+    "zzz",
+    "ww",
+    "ef"
+  ]
+}

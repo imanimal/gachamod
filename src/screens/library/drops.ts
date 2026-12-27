@@ -46,7 +46,7 @@ export async function dropOnOutfit(game: GameId, ids: string[], character: strin
   const list = await fresh(game, ids);
   if (!list.length) return;
   const changing = list.filter((m) => outfitPatch(m, character, outfit));
-  if (!changing.length) { toast(note ?? (list.length === 1 ? t("It's under that outfit already") : t("They're under that outfit already"))); return; }
+  if (!changing.length) { toast(note ?? (list.length === 1 ? t("The mod is under that outfit already") : t("They're under that outfit already"))); return; }
   const n = changing.length;
   await patchMods(game, list, (m) => outfitPatch(m, character, outfit),
     name ? t("Moved {mods} to {outfit}", { mods: modsName(changing), outfit: name }) : t("Moved {mods} to {name}'s usual outfit", { mods: modsName(changing), name: character }),
@@ -58,7 +58,7 @@ export async function dropOnCharacter(game: GameId, ids: string[], name: string,
   const list = await fresh(game, ids);
   if (!list.length) return;
   const changing = list.filter((m) => !same(m.character, name));
-  if (!changing.length) { toast(note ?? (list.length === 1 ? t("It's {name}'s already", { name }) : t("They're {name}'s already", { name }))); return; }
+  if (!changing.length) { toast(note ?? (list.length === 1 ? t("The mod is {name}'s already", { name }) : t("They're {name}'s already", { name }))); return; }
   const n = changing.length;
   await patchMods(game, changing, () => ({ character: name }), t("Set {mods} to {name}", { mods: modsName(changing), name }),
     n === 1 ? t("Changed the mod's character") : tn(n, "Changed the character of {n} mod", "Changed the character of {n} mods"), note ?? undefined);

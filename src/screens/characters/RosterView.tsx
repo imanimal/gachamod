@@ -14,7 +14,7 @@ import { charCount, charNoun, gameShort } from "../../lib/games";
 import { t, tn } from "../../lib/i18n";
 import { toneOf, usePortrait, usePortraitBatch } from "../../lib/portraits";
 import { useAdult } from "../../lib/adult";
-import { consumeRoute, emitApp, go, useGames, useRoute, type Route } from "../../lib/store";
+import { consumeRoute, emitApp, go, keepOnPage, keptOnPage, useGames, useNav, useRoute, type Route } from "../../lib/store";
 import { inTauri } from "../../lib/tauri";
 import { menuHandler, openMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { addDropTarget } from "../../ui/DropZone";
@@ -40,8 +40,11 @@ import { byUid, forgetUid, importOwned, looksLikeExport, saveOwned, savedUid, se
 import { TILE_SIZES, rosterOrder, rosterViewPref, useCharacterListState, type RosterChar, type RosterSort } from "./roster";
 import "./characters.css";
 
-// the search box keeps its text when you come back from a character's page
+// the search box keeps its text when you come back from a character's page, or with Back from another screen
 const searches = new Map<GameId, string>();
+const stepKey = (game: GameId) => `roster.search:${game}`;
+/** Mods was left: the next visit starts on every character. */
+export const forgetRosterSearch = () => searches.clear();
 // and focus goes back to the tile you opened
 const opened = new Map<GameId, string>();
 /** A character's page says it was open, so the roster gives its tile focus back. */
@@ -59,7 +62,9 @@ export function Roster({ game, roster, mods, loading, ready, notice, unread, tab
   tabs: ReactNode;
 }) {
   const view = rosterViewPref.use();
-  const [search, setSearchState] = useState(() => searches.get(game) ?? "");
+  const [search, setSearchState] = useState(() => keptOnPage<string>(stepKey(game)) ?? searches.get(game) ?? "");
+  const { n: navN } = useNav();
+  useEffect(() => { keepOnPage(stepKey(game), search); }, [navN, game, search]);
   const [showHidden, setShowHidden] = useState(false);
   // the route's one-shot flag "hidden" (an Undo toast's link) turns the Hidden chip on
   const flag = useRoute().flag;

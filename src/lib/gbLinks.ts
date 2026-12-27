@@ -2,7 +2,7 @@
 // with): which game it is for, whether its file is already in Mods, and whether it points at a tool rather than a
 // mod. parseGbLink (lib/gamebanana.ts) reads the mod and file ids; screens/browse/OnlineOverlays.tsx acts on the plan.
 import type { GameState, ModEntry } from "./api";
-import { bestFile, type GbFile, type GbMod } from "./gamebanana";
+import { updateFile, type GbFile, type GbMod } from "./gamebanana";
 
 /** The link with gachamod's prefix, percent-encoding, query and fragment taken off. */
 function bare(url: string): string {
@@ -57,6 +57,6 @@ export function planLink(link: { modId: number; fileId?: number }, mod: GbMod, l
   const same = mine.find((m) => m.source?.fileId === file.id);
   if (same) return { kind: "installed", mod: same };
   const old = mine.find((m) => m.updateAvailable);
-  if (old && bestFile(mod)?.id === file.id) return { kind: "download", file, replaces: old };
+  if (old && updateFile(mod, old, library)?.id === file.id) return { kind: "download", file, replaces: old };
   return { kind: "download", file };
 }

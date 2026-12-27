@@ -8,6 +8,7 @@
 //! export can put every mod's files in for a full copy. One file can hold several games, each with its profiles.
 //! Format 1 files (one game, always with files) still open.
 
+pub mod folders;
 mod resolve;
 #[cfg(test)]
 mod tests;
@@ -17,7 +18,7 @@ mod trip;
 pub use resolve::resolve;
 
 use crate::db::{Db, Shared};
-use crate::error::{Error, Result};
+use crate::error::{Error, IoAt, Result};
 use crate::ini::{self, VarValue};
 use crate::install::{InstallMeta, ModSetup};
 use crate::keys::KeyChange;
@@ -155,7 +156,10 @@ pub struct ExportRequest {
     pub scope: String,
     /// What goes in: "links" (links and settings only), "unlinked" (links, plus the files of mods that have no link)
     /// or "files" (every mod's files). Empty means "files", as format 1 did.
+    /// "zip" and "folder" make no .gmod file but one for anybody (folders.rs).
     pub files: String,
+    /// The manager a .zip or folder is for, an id of data/folders. Empty: any of them, or none.
+    pub to: String,
     /// Picked options and key edits.
     pub include_vars: bool,
     /// Which of the mods go in: "on", "off" or empty for all of them.
@@ -250,6 +254,8 @@ pub struct PackPreviewMod {
     pub name: String,
     pub character: Option<String>,
     pub rel_path: String,
+    /// What its files in there unpack to. 0 for a download: the file only knows how big the sender's folder was, and GameBanana how much
+    /// there is to download.
     pub size: u64,
     pub enabled: bool,
     /// The id of the same mod already in the library (same id, or same GameBanana mod), if any.
@@ -258,6 +264,8 @@ pub struct PackPreviewMod {
     /// "inside" (its files are in the file), "download" (from GameBanana) or "missing" (only its name is).
     pub how: String,
     pub gb_mod_id: Option<u64>,
+    /// The file of that page it was.
+    pub file_id: Option<u64>,
     /// Its GameBanana page.
     pub url: Option<String>,
 }
@@ -306,8 +314,6 @@ pub struct PackPreview {
     pub games: Vec<PreviewGame>,
     /// Bytes of mod files inside the file.
     pub total_size: u64,
-    /// About how much the linked mods take on the PC they came from.
-    pub download_size: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -744,6 +750,7 @@ pub fn export(db: &Shared, req: &ExportRequest, progress: &dyn Fn(u64, u64)) -> 
     let dest = PathBuf::from(req.dest.trim());
     if req.dest.trim().is_empty() { return Err(Error::Invalid("Pick where to save the file".into())); }
     let mode = req.files();
+    if matches!(mode, "zip" | "folder") { return folders::export(db, req, progress); }
     if !matches!(mode, "links" | "unlinked" | "files") { return Err(Error::Invalid(format!("\"{mode}\" isn't a way gachamod can save mods"))); }
     go();
     let cancelled = |e: Error| if stopped() { Error::Cancelled } else { e };
@@ -824,6 +831,23 @@ pub fn export(db: &Shared, req: &ExportRequest, progress: &dyn Fn(u64, u64)) -> 
     Ok(ExportResult { path, size, ..res })
 }
 
+fn zip_error(e: zip::result::ZipError) -> Error { Error::Archive(format!("Couldn't write the file ({e})")) }
+
+/// How a file goes into a zip.
+fn packed(name: &str, size: u64) -> zip::write::SimpleFileOptions {
+    let o = zip::write::SimpleFileOptions::default().large_file(size >= 0xF000_0000);
+    if stored(name) { o.compression_method(zip::CompressionMethod::Stored) } else { o.compression_method(zip::CompressionMethod::Deflated).compression_level(Some(6)) }
+}
+
+/// Write a mod's file into a pack. The lines that let a mod switch in game stay here: on another PC it would never show with them.
+fn send(abs: &Path, name: &str, size: u64, to: &mut dyn Write, t: &mut Throttle) -> Result<()> {
+    if name.to_ascii_lowercase().contains(".ini") && size < 64 * 1024 * 1024 {
+        if let Some(ini) = crate::live::plain(&fs::read(abs).at(abs)?) { to.write_all(&ini).at(abs)?; t.add(size); return Ok(()); }
+    }
+    copy_with(&mut File::open(abs).at(abs)?, to, t).at(abs)?;
+    Ok(())
+}
+
 /// Write the zip: the manifest first, then each packed mod's files under its folder with its sidecar, then the
 /// media. Goes to "<dest>.part" and is renamed when complete. Returns the path and size.
 fn write_pack(dest: &Path, manifest: &Manifest, embeds: &[Embed], media: &[(PathBuf, String)], progress: &dyn Fn(u64, u64)) -> Result<(String, u64)> {
@@ -835,35 +859,25 @@ fn write_pack(dest: &Path, manifest: &Manifest, embeds: &[Embed], media: &[(Path
     let (part, file) = new_part(dest)?;
     let result = (|| -> Result<()> {
         let mut z = zip::ZipWriter::new(BufWriter::with_capacity(1 << 20, file));
-        let deflate = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).compression_level(Some(6));
-        let store = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-        let big = |o: zip::write::SimpleFileOptions, size: u64| o.large_file(size >= 0xF000_0000);
-        let zerr = |e: zip::result::ZipError| Error::Archive(format!("Couldn't write the file ({e})"));
-        z.start_file(MANIFEST, deflate).map_err(zerr)?;
+        z.start_file(MANIFEST, packed(MANIFEST, 0)).map_err(zip_error)?;
         z.write_all(serde_json::to_string_pretty(manifest)?.as_bytes())?;
         let mut t = Throttle::new(progress, total);
         for e in crate::progress::each(embeds) {
             t.one = (0, e.files.iter().map(|f| f.2).sum());
             if let Some(sc) = sidecars.get(e.dir.as_str()) {
-                z.start_file(format!("{}/{SIDECAR_FILE}", e.dir), deflate).map_err(zerr)?;
+                z.start_file(format!("{}/{SIDECAR_FILE}", e.dir), packed(SIDECAR_FILE, 0)).map_err(zip_error)?;
                 z.write_all(serde_json::to_string_pretty(sc)?.as_bytes())?;
             }
             for (abs, rel, size) in &e.files {
-                let opts = big(if stored(rel) { store } else { deflate }, *size);
-                z.start_file(format!("{}/{rel}", e.dir), opts).map_err(zerr)?;
-                // the lines that let a mod switch in game stay here: on another PC it would never show with them
-                let plain = if rel.to_ascii_lowercase().contains(".ini") && *size < 64 * 1024 * 1024 { crate::live::plain(&fs::read(abs)?) } else { None };
-                match plain {
-                    Some(ini) => { z.write_all(&ini)?; t.add(*size); }
-                    None => { copy_with(&mut File::open(abs)?, &mut z, &mut t)?; }
-                }
+                z.start_file(format!("{}/{rel}", e.dir), packed(rel, *size)).map_err(zip_error)?;
+                send(abs, rel, *size, &mut z, &mut t)?;
             }
         }
         for (abs, name) in media {
-            z.start_file(name.as_str(), store).map_err(zerr)?;
+            z.start_file(name.as_str(), packed(name, 0)).map_err(zip_error)?;
             copy_with(&mut File::open(abs)?, &mut z, &mut t)?;
         }
-        let mut w = z.finish().map_err(zerr)?;
+        let mut w = z.finish().map_err(zip_error)?;
         w.flush()?;
         drop(w);
         t.finish();
@@ -1116,13 +1130,13 @@ pub fn inspect(db: &Db, path: &Path) -> Result<PackPreview> {
             crate::progress::count(n, all);
             let how = if pm.inside() { "inside" } else if pm.link().is_some() { "download" } else { "missing" };
             // a mod in the file shows what its files unpack to, not the size the manifest gives
-            let size = if pm.inside() { dir_prefix(pm).and_then(|p| sizes.get(p.as_str()).copied()).unwrap_or(0) } else { pm.size };
-            if pm.inside() { out.total_size = out.total_size.saturating_add(size); } else if pm.link().is_some() { out.download_size = out.download_size.saturating_add(size); }
+            let size = if pm.inside() { dir_prefix(pm).and_then(|p| sizes.get(p.as_str()).copied()).unwrap_or(0) } else { 0 };
+            out.total_size = out.total_size.saturating_add(size);
             out.mods.push(PackPreviewMod {
                 index: n as u32, game: part.game.clone(), name: pm.name(), character: pm.sidecar.character.clone(), rel_path: pm.rel_path.clone(),
                 size, enabled: pm.enabled, existing: existing.map(|m| m.id.clone()),
                 preview: preview_of(&mut z, pm, &folders, &cache, &mut budget), how: how.into(),
-                gb_mod_id: pm.link().map(|s| s.mod_id), url: pm.link().map(|s| if s.url.is_empty() { format!("https://gamebanana.com/mods/{}", s.mod_id) } else { s.url.clone() }),
+                gb_mod_id: pm.link().map(|s| s.mod_id), file_id: pm.link().and_then(|s| s.file_id), url: pm.link().map(|s| if s.url.is_empty() { format!("https://gamebanana.com/mods/{}", s.mod_id) } else { s.url.clone() }),
             });
             n += 1;
         }
@@ -1611,6 +1625,10 @@ pub fn undo(db: &Shared, parts: &[PackUndo]) -> Result<Vec<String>> {
         if let Some(p) = u.was.and_then(|id| there(id).ok()).filter(|p| !p.active) { profiles::activate(&d, p.id)?; }
         for p in u.made.iter().filter_map(|&id| there(id).ok()) {
             if let Err(e) = profiles::delete(&d, p.id) { notes.push(e.to_string()); }
+        }
+        // one the file brought had its name until now
+        if let Some(s) = u.starter.as_ref().filter(|s| there(s.profile.id).is_ok_and(|p| p.name != s.profile.name)) {
+            profiles::update(&d, s.profile.id, &crate::model::ProfilePatch { name: Some(s.profile.name.clone()), ..Default::default() })?;
         }
         // newest first: the import's is the oldest since it ran
         let mut old: HashMap<String, i64> = HashMap::new();

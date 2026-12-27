@@ -937,18 +937,24 @@ pub fn user_vars(importer_dir: &Path, mod_rel: &str) -> Result<Vec<VarValue>> {
     Ok(user_vars_in(&read_user_vars(importer_dir)?, importer_dir, mod_rel))
 }
 
-/// `waiting` without the values the player set again while they waited: the game saved something that is neither the
-/// waiting value nor the one the mod starts with.
-pub(crate) fn without_newer(importer_dir: &Path, mod_rel: &str, mod_dir: &Path, waiting: Vec<VarValue>) -> Vec<VarValue> {
-    let saved = user_vars(importer_dir, mod_rel).unwrap_or_default();
-    if saved.is_empty() { return waiting; }
-    let mut starts: HashMap<(String, String), String> = HashMap::new();
+/// What each option of a mod starts with, by its ini and name in small letters.
+pub(crate) fn starts_of(mod_dir: &Path) -> HashMap<(String, String), String> {
+    let mut starts = HashMap::new();
     for m in read_mod(mod_dir) {
         let Ok(ini) = &m.parsed else { continue };
         for (var, _, default) in declared_vars(ini) {
             if let Some(d) = default { starts.insert((m.rel.to_lowercase(), var.to_lowercase()), d); }
         }
     }
+    starts
+}
+
+/// `waiting` without the values the player set again while they waited: the game saved something that is neither the
+/// waiting value nor the one the mod starts with.
+pub(crate) fn without_newer(importer_dir: &Path, mod_rel: &str, mod_dir: &Path, waiting: Vec<VarValue>) -> Vec<VarValue> {
+    let saved = user_vars(importer_dir, mod_rel).unwrap_or_default();
+    if saved.is_empty() { return waiting; }
+    let starts = starts_of(mod_dir);
     waiting.into_iter().filter(|w| {
         let Some(s) = saved.iter().find(|s| s.ini.eq_ignore_ascii_case(&w.ini) && s.var.eq_ignore_ascii_case(&w.var)) else { return true };
         let start = starts.get(&(w.ini.to_lowercase(), w.var.to_lowercase()));
@@ -2426,7 +2432,7 @@ pub fn inspect(db: &Db, game: &str, id: &str) -> Result<ModInspect> {
             if list.len() < 2 || list.len() >= COMMON_HASH { continue; }
             for &i in list {
                 let same_group = my_group.is_some() && live.get(&mods[i].id) == my_group;
-                if mods[i].id != m.id && !same_group && !ignored.contains(&pair_key(&m.id, &mods[i].id)) { shared.entry(i).or_default().push(h.clone()); }
+                if mods[i].id != m.id && !same_group && !ignored.contains(&pair_key(&m.id, &mods[i].id)) && !library::never_together(&m, &mods[i]) { shared.entry(i).or_default().push(h.clone()); }
             }
         }
         let parts = if shared.is_empty() { HashMap::new() } else { parts_by_hash(&dir) };
@@ -2554,9 +2560,7 @@ pub fn conflicts(db: &Db, game: &str) -> Result<Vec<ConflictGroup>> {
         list.sort_unstable();
         list.dedup();
         if list.len() < 2 || list.len() >= COMMON_HASH { continue; }
-        // the looks of one mod, each in a file of its own, have the hair and the face in common, by the same author
-        let half = |i: usize| (mods[i].source.as_ref().map(|s| s.mod_id).filter(|id| *id > 0), &mods[i].outfit);
-        if list.iter().all(|&i| half(i).0.is_some() && half(i).0 == half(list[0]).0) && list.iter().map(|&i| half(i).1).collect::<HashSet<_>>().len() == list.len() { continue; }
+        if list.iter().enumerate().all(|(n, &a)| list[n + 1..].iter().all(|&b| library::never_together(&mods[a], &mods[b]))) { continue; }
         groups.entry(list).or_default().push(h);
     }
     // a mod is the first of many groups: its folder is walked once, not once per group

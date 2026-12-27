@@ -4,14 +4,13 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button, Dialog, useBusy, Waiting } from "./ui/kit";
 import { Toasts, toast } from "./ui/toast";
-import { viewMod } from "./lib/toastGo";
 import { DropZone } from "./ui/DropZone";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
 import { Backdrop } from "./ui/Deco";
 import { ContextMenuHost, menuForFocus } from "./ui/ContextMenu";
-import { about as aboutApi, app as appApi, appUpdate, errorText, games as gamesApi, isPackFile, queue as queueApi, settings as settingsApi, shell as shellApi, type GoEvent, type Opened } from "./lib/api";
+import { about as aboutApi, app as appApi, appUpdate, errorText, games as gamesApi, isPackFile, settings as settingsApi, shell as shellApi, type GoEvent, type Opened } from "./lib/api";
 import { held } from "./lib/tauri";
-import { nextStep } from "./screens/downloads/nextStep";
+import { sayDownload } from "./screens/downloads/nextStep";
 import { allGames, currentGame, emitApp, go, currentRoute, patchGame, refreshGames, setGame, setOnlyGame, takeRestoreScroll, useDailyGames, useGame, useGames, useNav, useRoute, type View } from "./lib/store";
 import { applyGameTheme, setThemePick, themePick, watchSystemScheme } from "./lib/theme";
 import { chillPref, HIDDEN_THEME, onKonami, watchKonamiKeys } from "./lib/fun";
@@ -155,7 +154,7 @@ export function App() {
     onKonami((first) => {
       const g = currentGame();
       const use = g && themePick(g.id) !== HIDDEN_THEME ? { label: t("Use it"), run: () => setThemePick(g, HIDDEN_THEME) } : undefined;
-      toast(first ? t("You found a hidden theme. It's in Settings, Appearance now") : t("Still there, in Settings, Appearance"), false, use);
+      toast(first ? t("You found a hidden theme. Look in Settings, Appearance") : t("Still there, in Settings, Appearance"), false, use);
     });
     return watchKonamiKeys();
   }, []);
@@ -225,18 +224,12 @@ export function App() {
     const offs = [
       ...listening.map(held),
       held(appApi.onToast((p) => {
-        const o = p.open;
         if (p.news) { sayGameNews(p.text, p.news); return; }
-        // not a mod for the game's loader: what gachamod can do with it, and the file
-        const e = p.elsewhere;
-        if (e) {
-          const file = e.file, showFile = file ? { label: t("Show file"), run: () => { shellApi.revealPath(file).catch((x) => toast(errorText(x), true)); } } : undefined;
-          const step = nextStep(e.item, e.game, e.next);
-          if (step) toast(p.text, true, { label: step.label, run: () => void step.run() }, showFile); else toast(p.text, true, showFile);
-          return;
-        }
         // the menu over the game does it, and says so there
-        if (p.menu || sayInstall(p)) return;
+        if (p.menu) return;
+        // not a mod for the game's loader: what gachamod can do with it, and the file
+        if (p.elsewhere) { sayDownload(p); return; }
+        if (sayInstall(p)) return;
         // nowhere to install yet: the download is kept and goes in by itself once the game is set up (lib/needs.ts)
         const f = p.failed, fg = f && allGames().find((g) => g.id === f.game);
         if (f && fg && !hasMods(fg)) {
@@ -247,22 +240,12 @@ export function App() {
             { label: t("Set up {game}", { game: gameShort(fg) }), run: () => askToInstall(fg.id) });
           return;
         }
-        // a failed download or install can be tried again from the toast, as from its row in Downloads
-        const retry = f ? { label: t("Retry"), run: () => { queueApi.retry(f.item).catch((e) => toast(errorText(e), true)); } } : undefined;
-        const show = f?.file ?? p.reveal;
-        if (!o && show) {
-          toast(p.text, !!p.bad, { label: f?.file ? t("Show file") : t("Show folder"), run: () => { shellApi.revealPath(show).catch((e) => toast(errorText(e), true)); } }, retry);
-          return;
-        }
-        // refused there: the file comes through the browser
-        const page = f?.page;
-        if (page) { toast(p.text, true, { label: page.includes("gamebanana.com") ? t("Open on GameBanana") : t("Open the page"), run: () => { shellApi.openUrl(page).catch((e) => toast(errorText(e), true)); } }, retry); return; }
-        toast(p.text, !!p.bad, o ? viewMod(o.game, o.modId, o.page) : retry);
+        sayDownload(p);
       })),
       // an update downloaded in the background (commands/app.rs); a revert goes back to an earlier version
       held(appUpdate.onReady((p) => {
         toast(p.kind === "revert" ? t("gachamod goes back to {version} when you close it", { version: p.version })
-          : t("gachamod {version} is ready. It installs when you close gachamod", { version: p.version }), "info",
+          : t("gachamod {version} is ready and installs when you close gachamod", { version: p.version }), "info",
           { label: t("Restart now"), run: () => { appUpdate.install().catch((e) => toast(errorText(e), true)); } });
       })),
       // updates set to only tell: an update is out, nothing downloaded

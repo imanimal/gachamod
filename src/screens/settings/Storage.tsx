@@ -251,7 +251,7 @@ function itemTip(i: StorageItem, game: GameId | null): string | undefined {
     case "nrmm-trash": return t("Everything No Reload Mod Manager made, moved here when gachamod took over the mods from it. Kept in case you want the files back");
     case "archive": return t("A small copy of each removed mod's picture, kept with the mod's record in Mods, Trash");
     case "media": return t("Banner pictures that profiles brought in from .gmod files");
-    case "icons": return t("Each game's icon, taken from the game's exe. It's taken again when needed. The icons of desktop quickstart shortcuts stay");
+    case "icons": return t("Each game's icon, taken from the game's exe and taken again when needed. The icons of desktop quickstart shortcuts stay");
     case "fixers": return t("Fix tools gachamod downloaded to repair mods. They download again when a mod needs one");
     case "webview": return t("Mod pictures and pages kept so they load faster. They stay under the window cache limit");
     case "webview-data": return t("Saved settings and files the window needs to run. Clearing the cache leaves them alone");
@@ -535,7 +535,7 @@ function tipsFor(r: StorageReport): Tip[] {
     const cache = get("shader-cache");
     // clearing waits for the game to close, so the tip does too
     if (cache && cache.bytes >= GB && !allGames().find((x) => x.id === g.game)?.running) {
-      out.push({ id: `cache:${g.game}`, bytes: cache.bytes, text: t("{game} shader cache is {size}. It rebuilds on the next start, which then takes a little longer.", { game: name, size: formatBytes(cache.bytes) }),
+      out.push({ id: `cache:${g.game}`, bytes: cache.bytes, text: t("{game} shader cache is {size}. The next start rebuilds it and takes a little longer.", { game: name, size: formatBytes(cache.bytes) }),
         action: { label: t("Clear"), title: t("Deletes the shader cache. The game rebuilds it on the next start"), run: () => void clearCache(g.game),
           job: `shader:${g.game}`, doing: t("Clearing"), doingTitle: t("Deleting the shader cache") } });
     }

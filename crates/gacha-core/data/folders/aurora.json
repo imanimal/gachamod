@@ -1,0 +1,11 @@
+{
+  "name": "Aurora Launcher",
+  "about": "Aurora Launcher shows a folder \"AU GRP - <name>\" as a group called <name>, any name, with a mod in each folder inside, and only mods with a .pak. github.com/Daturaxoxo/Aurora f194d29: pages/modmanager.rs scan_mods.",
+  "group": "AU GRP - ",
+  "any": true,
+  "paks": true,
+  "games": [
+    "sp",
+    "nte"
+  ]
+}

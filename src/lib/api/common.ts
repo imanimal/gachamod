@@ -24,8 +24,11 @@ export interface ToastEvent {
   reveal?: string | null;
   /** The files went into the mod in `open`: the backup that takes them out again. */
   undo?: string | null;
-  /** The player put `file` in the place of another one: the copy with that one is in the trash under this id. */
-  replaced?: { trash: number; file: string } | null;
+  /** `file` took the place of the one the mod had: the copy with that one is in the trash under this id. `how`: an update, the same file
+   *  once more, or another one that the player picked. */
+  replaced?: { trash: number; file: string; how: "update" | "again" | "swap" } | null;
+  /** Nothing went in, as the mod in `open` has the same files: the row that can install them again. */
+  here?: number | null;
   /** A download that isn't a mod for the game's loader: its row, the file, and what gachamod can do with it. */
   elsewhere?: { item: number; game: GameId; file?: string | null; next?: NextStep | null } | null;
   /** About a game that runs or ran (gacha-core launch/loaded.rs): `about` says which buttons it gets (screens/home/gameNews.ts). */

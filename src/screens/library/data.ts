@@ -8,7 +8,7 @@ import { errorKind, errorText, library, queue, type GameId, type ModChange, type
 import { writtenOut } from "../../lib/shortForms";
 import { held } from "../../lib/tauri";
 import { UPDATE_CHECK, lookForUpdates, queueLatest, type UpdateCheck } from "../../lib/gamebanana";
-import { allGames, noteMods, onApp, recountMods } from "../../lib/store";
+import { allGames, currentGame, currentRoute, goIn, noteMods, onApp, recountMods } from "../../lib/store";
 import { learnRatings } from "../../lib/adult";
 import { modAdult } from "./Preview";
 import { background } from "../../lib/clickWait";
@@ -16,7 +16,7 @@ import { HOLD, joins, track } from "../../lib/activity";
 import { oneAtATime } from "../../lib/rerun";
 import { scanMods, scanningMods, scanStartedBy, scannedAt, scanFresh, useScanning } from "../../lib/scan";
 import { Gone, record, toastUndo, type Entry } from "../../lib/history";
-import { toast } from "../../ui/toast";
+import { toast, type ToastAction } from "../../ui/toast";
 import { showDownloads } from "../../lib/toastGo";
 import { stops, t, tn } from "../../lib/i18n";
 import { notesText, oxford } from "../../lib/notes";
@@ -85,6 +85,13 @@ export async function findUpdates(game: GameId, mods: ModEntry[]): Promise<Updat
 /** "Checked 40 of 52 mods. GameBanana didn't answer for the rest", or null when it answered for every one. */
 export const partlyChecked = (r: UpdateCheck) => (r.failed && r.failed < r.tracked
   ? t("Checked {checked} of {total} mods. GameBanana didn't answer for the rest", { checked: r.tracked - r.failed, total: r.tracked }) : null);
+
+/** The way to what a check found, in the game it was for: the player may look at another one by then. Not on that list itself. */
+export function seeUpdates(game: GameId, r: UpdateCheck): ToastAction | undefined {
+  const at = currentRoute();
+  if (!r.ids.length || (at.view === "library" && at.tab === "updates" && currentGame()?.id === game)) return undefined;
+  return { label: t("View updates"), run: () => goIn(game, { view: "library", tab: "updates" }) };
+}
 
 /** A whole game's update check said in a toast. `bad` when GameBanana answered for none of the mods. */
 export function updatesText(r: UpdateCheck): { text: string; bad: boolean } {
@@ -227,7 +234,7 @@ export function useMods(game: GameId, { showsErrors = false }: { showsErrors?: b
             if (mine()) setMods((now) => now.map((m) => (m.updateAvailable === want.has(m.id) ? m : { ...m, updateAvailable: want.has(m.id) })));
             recountMods(game);
           }
-          toast(said.text, said.bad, said.bad ? again : undefined);
+          toast(said.text, said.bad, said.bad ? again : seeUpdates(game, r));
         } catch (e) { toast(t("Couldn't check for updates: {error}", { error: errorText(e) }), true, again); }
       });
       await check(l);
