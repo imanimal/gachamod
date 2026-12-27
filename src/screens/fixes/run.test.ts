@@ -55,7 +55,7 @@ vi.mock("./data", () => ({
   conflictList: { change: () => {} }, clashList: { read: async () => { fake.log.push("clashes"); } }, madeStore: { read: async () => {} }, noteRun: async (_: string, ids: string[]) => { fake.runs.push(ids); },
   ignoredClashesPref: { get: () => (fake.prefs.clashes ?? {}) as Record<string, string[]>, set: async (v: unknown) => { fake.prefs.clashes = v; } },
 }));
-const { fixCards, gateKeys, ignoreCards, turnMade } = await import("./run");
+const { fixCards, runAgain, gateKeys, ignoreCards, turnMade } = await import("./run");
 const { stepNow } = await import("./steps");
 
 const never = () => false;
@@ -116,6 +116,21 @@ describe("a run over several mods", () => {
     // the same mod by hand
     await fixCards("zzz", [card("a", "fix", ["x.ini"])], "fix", never);
     expect(fake.log.at(-1)).toBe("apply a x.ini");
+  });
+
+  it("tries the selected ones that didn't help once more, and says which it left out", async () => {
+    const all = ["a", "b", "c"].map((id) => card(id, "again", [`${id}.ini`])), failed = () => true;
+    fake.excluded.add("a");
+    await runAgain("zzz", all, failed);
+    expect(fake.log).toEqual(["make b b.ini", "make c c.ini"]);
+    expect(fake.toasts[0]!.text).toContain("Tried a fix on 2 mods. Look at them in game. Left out 1 mod excluded from automatic fixes");
+    // one alone is by hand, and a run with nothing but left out ones says so
+    await runAgain("zzz", [all[0]!], failed);
+    expect(fake.log.at(-1)).toBe("apply a a.ini");
+    fake.excluded.add("b");
+    await runAgain("zzz", all.slice(0, 2), failed);
+    expect(fake.toasts.at(-1)!.text).toBe("Left out 2 mods excluded from automatic fixes");
+    expect(fake.log.length).toBe(3);
   });
 
   it("does nothing it wasn't asked: Fix leaves cards that only have something to try", async () => {

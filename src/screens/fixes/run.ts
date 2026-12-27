@@ -32,10 +32,13 @@ export async function fixCards(game: GameId, cards: readonly Card[], how: "fix" 
   await runJobs(game, jobs, how, { pressed, left });
 }
 
-/** Make a fix once more that didn't help before (a fixer gets its newest version first), started by hand on one mod. */
-export async function runAgain(game: GameId, card: ModCard, failed: (modId: string, p: Problem) => boolean): Promise<void> {
-  const jobs = jobsOf([card], "again", failed);
-  if (jobCount(jobs)) await runJobs(game, jobs, "try", { pressed: globalThis.document?.activeElement ?? null });
+/** Make fixes once more that didn't help before (a fixer gets its newest version first), started by hand on one mod or on the selected ones. */
+export async function runAgain(game: GameId, cards: readonly Card[], failed: (modId: string, p: Problem) => boolean): Promise<void> {
+  const pressed = globalThis.document?.activeElement ?? null;
+  const leave = cards.length > 1 ? await excludedMods(game).catch(() => new Set<string>()) : new Set<string>();
+  const jobs = jobsOf(cards, "again", failed, leave), left = jobCount(jobsOf(cards, "again", failed)) - jobCount(jobs);
+  if (jobCount(jobs)) await runJobs(game, jobs, "try", { pressed, left });
+  else if (left) toast(leftLine(left));
 }
 
 const leftLine = (n: number) => tn(n, "Left out {n} mod excluded from automatic fixes", "Left out {n} mods excluded from automatic fixes");

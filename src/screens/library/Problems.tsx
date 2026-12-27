@@ -147,7 +147,7 @@ export function Problems({ game, mods, tabs, docked = false, menu }: { game: Gam
     switch (c.act) {
       case "fix": case "back": return fixCards(game, [c], "fix", didntHelp);
       case "try": return fixCards(game, [c], "try", didntHelp);
-      case "again": return runAgain(game, c, didntHelp);
+      case "again": return runAgain(game, [c], didntHelp);
       case "update": return c.mod && getUpdate(game, c.mod);
       case "wait": return c.health && muteDeadEnds(game, [c.health]);
       case "download": return m && downloadAgain(game, m, m.problems);
@@ -178,6 +178,7 @@ export function Problems({ game, mods, tabs, docked = false, menu }: { game: Gam
     // what neither Fix all nor Try all takes: the player picks a version, a newer file or a key there
     const rest = n ? 0 : cards.fix.length - fixable - tryable;
     const dead = list.filter((c) => c.type === "mod" && c.act === "wait" && (!n || picked.includes(c)));
+    const againN = view === "none" && n ? jobCount(jobsOf(picked, "again", didntHelp, leave(picked))) : 0;
     if (view === "ignored") return n ? <><Button size="sm" icon="eye" title={t("List them under To fix again")} onClick={() => void showCards(game, picked)}>{t("Show {n} again", { n })}</Button><Unselect pick={pick} /></> : null;
     return <>
       {view === "fix" && (fixN > 0 || run?.what === "fix") && (
@@ -188,6 +189,10 @@ export function Problems({ game, mods, tabs, docked = false, menu }: { game: Gam
       {view === "fix" && (tryN > 0 || run?.what === "try") && (
         <Button size="sm" icon="wand" busy={run?.what === "try"} progress={progress} title={tn(tryN, "Makes a fix nobody has checked on {n} mod. Look at it in game after. Undo puts the files back", "Makes fixes nobody has checked on {n} mods, as one step you can undo. Look at them in game after")}
           onClick={() => void hold(fixCards(game, from, "try", didntHelp))}>{run?.what === "try" ? t("Trying {n} of {total}", { n: Math.min(run.done + 1, run.of), total: run.of }) : n ? t("Try {n}", { n: tryN }) : t("Try all ({n})", { n: tryN })}</Button>
+      )}
+      {(againN > 0 || (view === "none" && run?.what === "try")) && (
+        <Button size="sm" icon="wand" busy={run?.what === "try"} progress={progress} title={t("Makes these fixes again")}
+          onClick={() => void hold(runAgain(game, picked, didntHelp))}>{run?.what === "try" ? t("Trying {n} of {total}", { n: Math.min(run.done + 1, run.of), total: run.of }) : t("Try {n}", { n: againN })}</Button>
       )}
       {view === "none" && dead.length > 0 && (
         <Button size="sm" icon="bell-off" title={t("Turns the mods off that only their author can repair, and hides them here until they get an update. Undo turns them back on")}
@@ -208,11 +213,12 @@ export function Problems({ game, mods, tabs, docked = false, menu }: { game: Gam
   const cardMenu = (c: Card, all: Card[]): MenuEntry[] => {
     if (gone.has(c.id)) return c.type === "mod" && c.mod ? modItems(c.mod) : [];
     const picked = all.filter((x) => !gone.has(x.id)), many = picked.length > 1, w = actWords(game, c), mod = c.type === "mod" ? c.mod : undefined;
-    const n = jobCount(jobsOf(picked, "fix", didntHelp, leave(picked))), u = jobCount(jobsOf(picked, "try", didntHelp, leave(picked)));
+    const n = jobCount(jobsOf(picked, "fix", didntHelp, leave(picked))), u = jobCount(jobsOf(picked, "try", didntHelp, leave(picked))), a = jobCount(jobsOf(picked, "again", didntHelp, leave(picked)));
     return [
       { label: t("What's wrong"), icon: "info", keys: "Enter", onClick: () => setOpen(c.id) },
       many && view === "fix" && n > 0 && { label: t("Fix {n}", { n }), icon: "wand", onClick: () => void fixCards(game, picked, "fix", didntHelp) },
       many && view === "fix" && u > 0 && { label: t("Try {n}", { n: u }), icon: "wand", onClick: () => void fixCards(game, picked, "try", didntHelp) },
+      many && view === "none" && a > 0 && { label: t("Try {n}", { n: a }), icon: "wand", onClick: () => void runAgain(game, picked, didntHelp) },
       !many && view !== "ignored" && c.act !== "open" && { label: w.label, icon: w.icon, title: w.title, onClick: () => void act(c, document.activeElement ?? document.body) },
       view === "ignored" ? { label: many ? t("Show {n} again", { n: picked.length }) : t("Show again"), icon: "eye", onClick: () => void showCards(game, picked) }
         : { label: many ? t("Ignore {n}", { n: picked.length }) : t("Ignore"), icon: "hide", onClick: () => void ignoreCards(game, picked) },
