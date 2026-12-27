@@ -1784,6 +1784,7 @@ fn same_files(d: &crate::db::Db, game: &str, dir: &Path, name: &str) -> Result<O
         !new.is_empty() && old.len() == new.len() && new.iter().all(|(rel, f)| old.get(rel).is_some_and(|o| {
             if !is_mod_ini(f) { return f.metadata().ok().zip(o.metadata().ok()).is_some_and(|(a, b)| a.len() == b.len()); }
             let (Ok(a), Ok(b)) = (fs::read(f), fs::read(o)) else { return false };
+            let b = crate::live::plain(&b).unwrap_or(b);
             a == b || crate::originals::author(d, game, &m.id, &rel_key(root, o), &b).is_some_and(|b| a == b)
         }))
     };
@@ -2120,6 +2121,9 @@ mod tests {
         let target: crate::keys::KeyTarget = serde_json::from_value(serde_json::json!({ "ini": "coat.ini", "section": "KeySwap", "field": "key", "index": 0 })).unwrap();
         crate::keys::rebind(&db.lock().unwrap(), "zzz", &first.id, &target, "VK_F8").unwrap();
         crate::library::set_enabled(&db.lock().unwrap(), "zzz", &[first.id.clone()], true).unwrap();
+        // and with gachamod's lines for switching in the running game
+        let at = Path::new(&crate::library::get(&db.lock().unwrap(), "zzz", &first.id).unwrap().path).join("coat.ini");
+        fs::write(&at, crate::live::wrap(&fs::read_to_string(&at).unwrap(), 1, 1).unwrap().unwrap()).unwrap();
         let meta = InstallMeta { name: Some("Coat".into()), ..Default::default() };
         let o = place(&db, &data, "zzz", &stage_any(&data, &z).unwrap(), &meta, &[]).unwrap();
         assert!(o.here && o.installed.is_empty() && o.replaced_in.as_ref().is_some_and(|m| m.id == first.id), "{o:?}");

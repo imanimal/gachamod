@@ -7812,5 +7812,6 @@
  "\"{name}\" came in off, since \"{other}\" is on and changes the same parts": "「{name}」匯入後是關閉的，因為已開啟的「{other}」改了同樣的部位",
  "{n} mods came in off. Mods that are on change the same parts, here in brackets: {names}": "{n} 個模組匯入後是關閉的。括號裡是已開啟、改了同樣部位的模組：{names}",
  "{mod} stays as it was, because this file has none of the mod's parts": "{mod} 維持原樣，因為這個檔案裡沒有它的任何部件",
- "{mod} is in Mods already, with the same files": "{mod} 已在「模組」中，檔案完全相同"
+ "{mod} is in Mods already, with the same files": "{mod} 已在「模組」中，檔案完全相同",
+ "The mods' settings came back": "這些模組的設定都已還原"
 }

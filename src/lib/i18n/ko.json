@@ -7814,5 +7814,6 @@
  "\"{name}\" came in off, since \"{other}\" is on and changes the same parts": "켜져 있는 \"{other}\"이(가) 같은 부분을 바꾸기 때문에 \"{name}\"은(는) 꺼진 상태로 가져왔습니다",
  "{n} mods came in off. Mods that are on change the same parts, here in brackets: {names}": "모드 {n}개는 꺼진 상태로 가져왔습니다. 괄호 안은 같은 부분을 바꾸는 켜진 모드입니다: {names}",
  "{mod} stays as it was, because this file has none of the mod's parts": "이 파일에는 {mod}의 파츠가 없어서 {mod}은(는) 그대로 두었습니다",
- "{mod} is in Mods already, with the same files": "{mod}은(는) 같은 파일로 이미 '모드'에 있습니다"
+ "{mod} is in Mods already, with the same files": "{mod}은(는) 같은 파일로 이미 '모드'에 있습니다",
+ "The mods' settings came back": "모드들의 설정을 복원했습니다"
 }

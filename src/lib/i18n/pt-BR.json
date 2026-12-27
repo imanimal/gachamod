@@ -9788,5 +9788,6 @@
  "\"{name}\" came in off, since \"{other}\" is on and changes the same parts": "\"{name}\" entrou desativado, porque \"{other}\" está ativado e muda as mesmas partes",
  "{n} mods came in off. Mods that are on change the same parts, here in brackets: {names}": "{n} mods entraram desativados. Entre parênteses, os ativados que mudam as mesmas partes: {names}",
  "{mod} stays as it was, because this file has none of the mod's parts": "{mod} fica como estava, porque este arquivo não tem nenhuma das partes dele",
- "{mod} is in Mods already, with the same files": "{mod} já está em Mods, com os mesmos arquivos"
+ "{mod} is in Mods already, with the same files": "{mod} já está em Mods, com os mesmos arquivos",
+ "The mods' settings came back": "As configurações dos mods voltaram"
 }

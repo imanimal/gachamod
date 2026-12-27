@@ -223,7 +223,9 @@ function plainNotes(tail: string): string[] {
     out.push(said);
   }
   flush();
-  return out;
+  // several mods can each have the same to say
+  const back = t("The mod's settings came back"), many = out.filter((n) => n === back).length > 1;
+  return [...new Set(out)].map((n) => (many && n === back ? t("The mods' settings came back") : n));
 }
 
 /** The backend's "Installed X for Y. Notes" in the user's language, without the names toasts never list: "Installed

@@ -8383,5 +8383,6 @@
  "\"{name}\" came in off, since \"{other}\" is on and changes the same parts": "“{name}”导入后是关闭的，因为已开启的“{other}”改了同样的部位",
  "{n} mods came in off. Mods that are on change the same parts, here in brackets: {names}": "{n} 个 Mod 导入后是关闭的。括号里是已开启、改了同样部位的 Mod：{names}",
  "{mod} stays as it was, because this file has none of the mod's parts": "{mod} 保持原样，因为这个文件里没有它的任何部件",
- "{mod} is in Mods already, with the same files": "{mod} 已在 Mod 中，文件完全相同"
+ "{mod} is in Mods already, with the same files": "{mod} 已在 Mod 中，文件完全相同",
+ "The mods' settings came back": "这些 Mod 的设置都已恢复"
 }
