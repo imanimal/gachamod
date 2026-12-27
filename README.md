@@ -6,12 +6,12 @@ The mod manager for gacha games. Grab skins off GameBanana and swap them mid-gam
 don't need to know anything about modding.
 
 - **Never modded before?** [Start here.](#get-started)
-- **Already use a mod manager?** Your mods come with you.
+- **Already use a mod manager?** You can import everything in one click (maybe two).
 
 **[Download for Windows](https://github.com/imanimal/gachamod/releases/latest/download/gachamod-setup.exe)** or see
 [every release](https://github.com/imanimal/gachamod/releases)
 
-Free, for Windows 10 and 11. Runs on XXMI, which gets installed for you.
+Free, for Windows 10 and 11 (linux soon). Runs on XXMI, which gets installed for you.
 
 ## By hand, or with gachamod
 
@@ -22,7 +22,7 @@ Free, for Windows 10 and 11. Runs on XXMI, which gets installed for you.
 | Change skins | Rename folders, press F10 | Press F7 and pick one |
 | Toggles | Set them again every time you switch | Stay how you left them |
 | Keys | Look them up on each mod's page | Press F8 and see all of them |
-| A patch breaks a mod | Dig through the comments for a fix | See what broke, and fix what can be fixed |
+| A patch breaks a mod | Dig through GameBanana for a fix | See what broke, and fix what can be fixed |
 
 ## What it does
 
