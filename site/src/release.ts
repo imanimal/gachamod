@@ -4,7 +4,7 @@ import { REPO } from "./words";
 export interface Release { version: string; date: string; sizeMb: number }
 
 // Shown until the GitHub API answers (and for good if it can't be reached).
-const FALLBACK: Release = { version: "1.0.0", date: "2026-12-27", sizeMb: 34 };
+const FALLBACK: Release = { version: "1.1.0", date: "2026-12-27", sizeMb: 34 };
 
 /** The newest release on GitHub. */
 export function useRelease(): Release {

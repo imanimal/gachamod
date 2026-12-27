@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const MARKS = {
-  "tester options": ["Turn on tester options?", "Turns on tester options. It asks first", "Adds the skin menu the game draws itself", "tester testing experimental beta menu"],
+  "tester options": ["Turn on tester options?", "Turns on tester options. gachamod asks first", "Adds the skin menu the game draws itself", "tester testing experimental beta menu"],
   "test of the in-game menu": ["Closes the test and opens Settings", "test testing tester check this game report", "Opens the test for {game}"],
   "Testing page and sandbox copies": ["Sandbox copy for testing", "Opens the Testing page", "Making the sandbox and starting gachamod in it", "Try gachamod as a new player"],
   "developer console": ["gm.console.history", "Turned on the developer console", "Developer console, when", "console developer dev debug backquote"],
