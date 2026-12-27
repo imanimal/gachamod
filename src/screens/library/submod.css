@@ -19,3 +19,7 @@
 .split-list .check:hover { background: var(--surface-2); }
 .split-list .check-t { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s-3); }
 .split-new { color: var(--accent-ink); font-size: var(--t-meta); font-weight: 600; }
+/* The line about the other looks is a sentence or two: the text wraps beside the shirt. */
+.submod-hint.look-hint { flex-wrap: nowrap; align-items: flex-start; }
+.submod-hint.look-hint > span:not([class]) { flex: 1 1 auto; min-width: 0; }
+.submod-hint.look-hint .submod-hint-a { flex: none; align-self: center; }

@@ -2300,6 +2300,15 @@ fn noted(db: &Db, game: &str, change: impl FnOnce() -> Result<LiveChange>) -> Re
 /// A mod on its own in game: no character, or a sub-mod (it goes with its parent, never as one of the skins).
 fn solo_kind(m: &ModEntry) -> bool { m.parent.is_some() || m.character.as_deref().is_none_or(|c| c.trim().is_empty()) }
 
+/// A mod for another form, or for an official outfit of a character who has mods for the usual look too: each look keeps the
+/// mod that is on for it. With mods for the outfit alone they are the character's page.
+fn own_look(mods: &[ModEntry], m: &ModEntry) -> bool {
+    crate::library::another_form(m) && (!crate::library::for_outfit(m) || {
+        let who = m.character.as_deref().map(crate::aliases::norm);
+        mods.iter().any(|o| o.id != m.id && !solo_kind(o) && o.character.as_deref().map(crate::aliases::norm) == who && crate::library::a_skin(o))
+    })
+}
+
 /// `strict`: nothing could be added and something was refused is an error (the player asked for these mods). Not
 /// strict is for "every character", where mods that can't be gated are just left as they are. `places`: the group and
 /// slot a mod had before, which it gets again when they're free (`put_in`). `own`: a character's mods that get a group
@@ -2330,7 +2339,7 @@ fn add_some(db: &Db, game: &str, ids: &[String], strict: bool, places: &HashMap<
         if let (Some(s), false) = (clash, own.contains(&m.id)) { out.replaced.push(Replaced { name: m.name.clone(), by: s.name.clone() }); }
         // another form has a body of its own, so its skins never take the place of the character's. Nor does one that is off
         // now and that a profile has on together with a mod of the page
-        let solo = solo_kind(m) || beside || own.contains(&m.id) || crate::library::another_form(m) || !m.enabled && with_the_page(&store, &lists, m);
+        let solo = solo_kind(m) || beside || own.contains(&m.id) || own_look(&mods, m) || !m.enabled && with_the_page(&store, &lists, m);
         let ch = m.character.as_deref().filter(|c| !c.trim().is_empty()).unwrap_or(&m.name);
         let found = if solo { None } else { store.groups.iter().position(|g| !g.solo && g.character.eq_ignore_ascii_case(ch)) };
         let gi = match found {
@@ -2545,10 +2554,10 @@ fn with_the_page(store: &Store, lists: &[HashSet<String>], m: &ModEntry) -> bool
     page.is_some_and(|g| lists.iter().any(|p| p.contains(&m.id) && g.slots.iter().any(|s| s.mod_id != m.id && p.contains(&s.mod_id))))
 }
 
-/// A character's skins belong on their page, one shown at a time, and mods for another form beside it. Until 2026-12-22
-/// an outfit whose parts were not mostly the same as those of the skin showing (it had weapons, or was for an official
-/// outfit) got a group of its own. Such a skin goes to its page while it is off, and a form on the page to a group of its
-/// own. What is on and off stays as it is, and a skin stays beside the page when a profile has it on together with a mod of
+/// A character's skins belong on their page, one shown at a time, and mods for another form or an official outfit beside it
+/// (`own_look`). Until 2026-12-22 a skin whose parts were not mostly the same as those of the one showing (it had weapons)
+/// got a group of its own: it goes to its page while it is off. From then to 2026-12-27 mods for official outfits were on the
+/// page, where picking one took off the usual look's: they go to a group of their own. What is on and off stays as it is, and a skin stays beside the page when a profile has it on together with a mod of
 /// the page, which shows only one of its mods (the player put one on over the other, or a part goes with it). Only with the
 /// game closed, since gates change. True when a mod moved.
 fn regroup(db: &Db, game: &str) -> bool {
@@ -2564,7 +2573,7 @@ fn regroup(db: &Db, game: &str) -> bool {
             let Some(m) = by_id.get(s.mod_id.as_str()).copied().filter(|m| !solo_kind(m)) else { continue };
             let shows = s.slot == g.active;
             if g.solo && !shows && crate::library::a_skin(m) && !with_the_page(&store, &lists, m) { moves.push((m, g.n, true, false)); }
-            if !g.solo && crate::library::another_form(m) { moves.push((m, g.n, false, shows)); }
+            if !g.solo && own_look(&mods, m) { moves.push((m, g.n, false, shows)); }
         }
     }
     let mut touched = HashSet::new();

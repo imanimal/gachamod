@@ -66,6 +66,7 @@ import { Preview, modAdult, pictureOf } from "./Preview";
 import { isAdult, unrated, useAdult } from "../../lib/adult";
 import { RENAME_EVENT, nameClickedJustNow, type RenameRequest } from "./renaming";
 import { RenameTitle } from "../../ui/Rename";
+import { OtherLooks } from "./OtherLooks";
 import { OutfitField, OutfitTag } from "./OutfitTag";
 
 // three.js is large: the 3D view loads the first time it opens. lazy keeps a failed load, so a failed load is
@@ -372,6 +373,7 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
         </div>
       )}
       <ParentSuggestionLine game={game} mod={mod} mods={mods} />
+      <OtherLooks game={game} mod={mod} mods={mods} />
 
       {!hold && first && files}
       {broken && (

@@ -9787,5 +9787,9 @@
  "Changes the key from {old} to {key} in {ini}. Undo puts the old line back": "Cambia la tecla de {old} a {key} en {ini}. Deshacer recupera la línea anterior",
  "Press the key you want for this toggle, and gachamod writes it into {ini}. Undo puts the old line back": "Pulsa la tecla que quieras para esta opción y gachamod la escribe en {ini}. Deshacer recupera la línea anterior",
  "Opens the details, to press the new key": "Abre los detalles para pulsar la tecla nueva",
- "Changed the key of {section} in {ini} from {old} to {key}": "Se cambió la tecla de {section} en {ini} de {old} a {key}"
+ "Changed the key of {section} in {ini} from {old} to {key}": "Se cambió la tecla de {section} en {ini} de {old} a {key}",
+ "This one only shows on {outfit}. The mod's page has another for {other}.": "Este solo se ve con {outfit}. La página del mod tiene otro para {other}.",
+ "The mod's page has another for {other}.": "La página del mod tiene otro para {other}.",
+ "Puts {file} in beside this one. Both stay on, each for one outfit": "Instala {file} junto a este. Los dos quedan activados, cada uno para su atuendo",
+ "This one only shows on {outfit}. The mod's page has another for the usual outfit.": "Este solo se ve con {outfit}. La página del mod tiene otro para el atuendo habitual."
 }

@@ -114,6 +114,13 @@ fn wardrobe(game: &str, character: &str) -> Option<(&'static Game, usize)> {
     Some((g, i))
 }
 
+/// The official outfit whose own model a hash is in. None for the usual look's, for what both share and for one nobody knows.
+pub(crate) fn outfit_with(game: &str, character: &str, hash: &str) -> Option<&'static str> {
+    let (g, ci) = wardrobe(game, character)?;
+    let &(c, look) = g.hashes.get(hash)?;
+    if c == ci { Some(g.list[ci].outfits[look?].id.as_str()) } else { None }
+}
+
 /// Every game's outfit lists, for the UI.
 pub fn all() -> HashMap<String, Vec<Wardrobe>> {
     serde_json::from_str::<File>(OUTFITS).unwrap_or_default().games.into_keys().map(|g| { let list = data(&g).list.clone(); (g, list) }).collect()

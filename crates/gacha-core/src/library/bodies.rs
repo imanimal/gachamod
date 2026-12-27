@@ -1,7 +1,11 @@
 //! Whose body a mod dresses. A character wears one skin, so of two mods that replace the same body only one can show,
-//! also when they have no hash in common (the usual look and an official outfit, a mod from before a game update and one
-//! from after it). A mod without a body (hair, a face, a weapon) goes along with a skin, and so does one for another form
-//! that is there at the same time or in turn (Sunbringer's Lindverne and Dracaene, Firefly's SAM).
+//! also when they have no hash in common (a mod from before a game update and one from after it). A mod without a body
+//! (hair, a face, a weapon) goes along with a skin, and so does one for another form that is there at the same time or in
+//! turn (Sunbringer's Lindverne and Dracaene, Firefly's SAM).
+//!
+//! The usual look and each official outfit are bodies of their own: the game shows the one the player picked there, and
+//! each keeps the mod that is on for it. Until 2026-12-27 they counted as one, so of a mod whose author put the two looks
+//! into two files only one worked ("they dont work on the default skin but on their skinned variants theyre flawless").
 //!
 //! `data/characters/body-hashes.json` has the hashes, by character and form, from the names mods give their sections
 //! (work/build/mod-corpus/bodies.py; the forms are listed by hand in forms.json there).
@@ -11,8 +15,10 @@ use std::collections::BTreeSet;
 
 const DATA: &str = include_str!("../../data/characters/body-hashes.json");
 
-/// The form a character is in when they walk around, in any outfit.
+/// The form a character is in when they walk around, in the usual outfit.
 const USUAL: &str = "";
+/// Before an official outfit's id: the same in that outfit.
+const OUTFIT: &str = "outfit/";
 
 #[derive(Default, Deserialize)]
 struct File { games: HashMap<String, HashMap<String, HashMap<String, String>>> }
@@ -28,7 +34,8 @@ fn table(game: &str) -> &'static Table {
         // the ones that came after this version last, in the place of what was known of them
         let newer = crate::remote_characters::newer(game).map(|g| g.bodies).unwrap_or_default().into_iter().map(|(who, forms)| (who, forms.into_iter().collect()));
         f.games.remove(game).unwrap_or_default().into_iter().chain(newer).map(|(who, forms): (String, HashMap<String, String>)| {
-            let mut of: HashMap<String, String> = forms.into_iter().flat_map(|(form, l)| l.split_whitespace().map(|h| (h.to_string(), form.clone())).collect::<Vec<_>>()).collect();
+            let look = |h: &str, form: &str| if form == USUAL { crate::outfits::outfit_with(game, &who, h).map_or_else(String::new, |o| format!("{OUTFIT}{o}")) } else { form.to_string() };
+            let mut of: HashMap<String, String> = forms.into_iter().flat_map(|(form, l)| l.split_whitespace().map(|h| (h.to_string(), look(h, &form))).collect::<Vec<_>>()).collect();
             // a hash an update replaced is the same body, also when the update came after the table
             for _ in 0..8 {
                 let more: Vec<(String, String)> = steps.iter().filter(|(_, new)| !of.contains_key(*new)).filter_map(|(old, new)| Some((new.to_string(), of.get(*old)?.clone()))).collect();
@@ -80,7 +87,11 @@ pub(super) fn same_body(a: (&ModEntry, &QuickFacts), b: (&ModEntry, &QuickFacts)
     Some(!x.is_disjoint(&y))
 }
 
-/// A mod for another form of its character, and not for how they walk around: it stands beside the character's skins.
+/// A mod for official outfits of its character and nothing else.
+pub(crate) fn for_outfit(m: &ModEntry) -> bool { bodies_of(m).is_some_and(|b| !b.is_empty() && b.iter().all(|f| f.starts_with(OUTFIT))) }
+
+/// A mod for another form of its character or for an official outfit, and not for how they usually walk around: it stands
+/// beside the character's skins.
 pub(crate) fn another_form(m: &ModEntry) -> bool { bodies_of(m).is_some_and(|b| !b.is_empty() && !b.contains(USUAL)) }
 
 /// A mod that dresses the character as they walk around: one of their skins.
@@ -119,13 +130,23 @@ mod tests {
     const SUMMER: &[&str] = &["5b569848", "723bccec", "4108c0da", "3060793b"];
 
     #[test]
-    fn two_outfits_of_one_character_are_the_same_body() {
+    fn two_skins_for_one_look_are_the_same_body() {
         assert_eq!(same("Vivian Banshee", GOTHIC, NEW), Some(true), "one with weapons and a face, one without");
-        assert_eq!(same("Vivian Banshee", GOTHIC, SUMMER), Some(true), "an official outfit has no hash in common");
+        assert_eq!(same("Vivian Banshee", GOTHIC, SUMMER), Some(false), "each look keeps its own");
+        assert_eq!(same("Vivian Banshee", SUMMER, &["723bccec", "3060793b"]), Some(true), "two for the same official outfit");
+        let both = [GOTHIC, SUMMER].concat();
+        assert_eq!((same("Vivian Banshee", &both, GOTHIC), same("Vivian Banshee", &both, SUMMER)), (Some(true), Some(true)), "one file with both looks");
         assert_eq!(same("Vivian", NEW, SUMMER), None, "a name nobody knows says nothing");
         // meshes nobody knows: a new outfit
         assert_eq!(same("Vivian Banshee", NEW, &["aaaa0001", "aaaa0002"]), Some(true));
         assert_eq!(same("Vivian Banshee", &["aaaa0001", "aaaa0002", "aaaa0003", "aaaa0004", "aaaa0005"], &["aaaa0001", "aaaa0002"]), None, "a piece of an outfit nobody knows");
+    }
+
+    /// The owner's two: the author has the usual look and the outfit in files of their own.
+    #[test]
+    fn the_two_halves_of_a_combo_go_together() {
+        assert_eq!(same("Yuzuha Ukinami", &["0db66603", "5144c409", "73757570", "507384ea"], &["523cf99d", "b298482d", "a8de520e", "507384ea"]), Some(false));
+        assert_eq!(same("Ye Shunguang", &["79c7949c", "c209c22b", "4a178546", "999bff94"], &["b827643b", "8e7f72d5", "bafd232d", "4df52aae", "999bff94"]), Some(false));
     }
 
     #[test]
@@ -147,6 +168,6 @@ mod tests {
         for (game, who, form) in [("zzz", "Sunbringer", "lindv"), ("zzz", "Sunbringer", "drac"), ("hsr", "Firefly", "sam"), ("ww", "Cartethyia", "2f1d7ffd"), ("gi", "Hu Tao", "ghost")] {
             assert!(table(game)[&crate::aliases::norm(who)].values().any(|f| f == form), "{who} {form}");
         }
-        for g in serde_json::from_str::<File>(DATA).unwrap().games.into_keys() { let chars = table(&g); assert!(chars.len() > 30 && chars.values().filter(|c| c.values().any(|f| f.is_empty())).count() * 10 > chars.len() * 9, "{g}"); }
+        for g in serde_json::from_str::<File>(DATA).unwrap().games.into_keys() { let chars = table(&g); assert!(chars.len() > 30 && chars.values().filter(|c| c.values().any(|f| f.is_empty() || f.starts_with(OUTFIT))).count() * 10 > chars.len() * 9, "{g}"); }
     }
 }

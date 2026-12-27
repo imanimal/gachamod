@@ -1008,7 +1008,7 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
             </div>
             {detail ? (
               <main className="ov-pane ov-scroll ov-one" key={`mod-${detail.mod.id}`}>
-                <ModDetail game={game} m={detailMod!} group={detailWho?.group?.mods.some((x) => x.modId === detail.mod.id) ? detailWho : null} state={stateOf(detailWho ?? NOBODY, detail.mod.id, detailOn, detailActive)} ring={ringAt === detail.mod.id} onBack={closeDetail} trouble={troubleOf(detail.mod.id)} onTrouble={goTo}
+                <ModDetail mods={mods ?? NO_MODS} game={game} m={detailMod!} group={detailWho?.group?.mods.some((x) => x.modId === detail.mod.id) ? detailWho : null} state={stateOf(detailWho ?? NOBODY, detail.mod.id, detailOn, detailActive)} ring={ringAt === detail.mod.id} onBack={closeDetail} trouble={troubleOf(detail.mod.id)} onTrouble={goTo}
                   onShow={(w, slot) => pick(w, slot, detail.mod.id)} onTurn={(on) => turn(detailMod!, on)} onKeys={() => keysOf(detail.mod)} onWrong={() => tellWrong(detail.mod.id)} onApp={() => inApp({ view: "library", modId: detail.mod.id })}
                   onTag={(tag) => { setQ(tag); setDetail(null); }} />
               </main>

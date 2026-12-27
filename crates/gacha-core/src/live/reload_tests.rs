@@ -1273,13 +1273,79 @@ fn a_new_skin_joins_its_page_whatever_else_the_one_showing_has() {
     library::scan(&db, "zzz").unwrap();
     let live = groups_by_mod(&db.lock().unwrap(), "zzz");
     let page = page_of(&load(&db.lock().unwrap(), "zzz"), "Vivian Banshee").unwrap();
-    for n in ["Gothic", "Rice", "Shore"] { assert_eq!(live[&id_of(&db, n)], page, "{n}"); }
-    assert!(live[&id_of(&db, "Umbrella")] != page, "weapons go along");
-    assert_eq!(on_now(&db), ["Gothic", "Umbrella"]);
-    // clicking another skin takes Gothic's place, and leaves the umbrella
+    for n in ["Gothic", "Rice"] { assert_eq!(live[&id_of(&db, n)], page, "{n}"); }
+    for n in ["Umbrella", "Shore"] { assert!(live[&id_of(&db, n)] != page, "{n} goes along"); }
+    assert_eq!(on_now(&db), ["Gothic", "Shore", "Umbrella"], "Shore is for her official outfit");
+    // clicking another skin takes Gothic's place, and leaves the umbrella and the outfit's
+    turn(&db, "Rice", true);
+    assert_eq!(on_now(&db), ["Rice", "Shore", "Umbrella"]);
+}
+
+/// The owner, 2026-12-27: two looks of one mod in two files, and only the skin's worked.
+#[test]
+fn each_look_keeps_the_mod_that_is_on_for_it() {
+    let (t, db) = vivian("looks");
+    t.add("Vivian Banshee/Gothic", &meshes(FULL));
+    t.add("Vivian Banshee/Rice", &meshes(PLAIN));
+    t.add("Vivian Banshee/Shore", &meshes(OUTFIT));
+    t.add("Vivian Banshee/Beach", &meshes(&["723bccec", "3060793b"]));
+    t.live(&db);
+    for n in ["Gothic", "Shore"] { turn(&db, n, true); }
+    assert_eq!(on_now(&db), ["Gothic", "Shore"]);
+    let place = |n: &str| {
+        let d = db.lock().unwrap();
+        let id = id_of_in(&d, n);
+        load(&d, "zzz").groups.iter().find_map(|g| g.slots.iter().find(|s| s.mod_id == id).map(|s| (g.n, s.slot))).unwrap()
+    };
+    let pick_it = |n: &str| { let (g, s) = place(n); pick(&db.lock().unwrap(), "zzz", g, s).unwrap(); };
+    pick_it("Rice");
+    assert_eq!(on_now(&db), ["Rice", "Shore"]);
+    // another one for the same outfit takes that one's place only
+    pick_it("Beach");
+    assert_eq!(on_now(&db), ["Beach", "Rice"]);
+}
+
+/// A library from before filed them on one page. They come apart with the game closed, and nothing goes on or off.
+#[test]
+fn an_outfit_on_the_page_moves_beside_it() {
+    let (t, db) = vivian("apart");
+    t.add("Vivian Banshee/Gothic", &meshes(FULL));
+    t.add("Vivian Banshee/Shore", &meshes(OUTFIT));
+    t.live(&db);
+    turn(&db, "Gothic", true);
+    {
+        let d = db.lock().unwrap();
+        let mut store = load(&d, "zzz");
+        let shore = id_of_in(&d, "Shore");
+        for g in &mut store.groups { g.slots.retain(|s| s.mod_id != shore); }
+        store.groups.retain(|g| !g.slots.is_empty());
+        let page = page_of(&store, "Vivian Banshee").unwrap();
+        let g = store.groups.iter_mut().find(|g| g.n == page).unwrap();
+        g.slots.push(SlotRec { slot: 40, mod_id: shore });
+        g.next = 41;
+        save(&d, "zzz", &store).unwrap();
+        regate(&d, "zzz");
+    }
+    let before = on_now(&db);
+    assert!(settle(&db.lock().unwrap(), "zzz"));
+    let page = page_of(&load(&db.lock().unwrap(), "zzz"), "Vivian Banshee").unwrap();
+    assert!(group_of(&db, "Gothic") == page && group_of(&db, "Shore") != page);
+    assert_eq!(on_now(&db), before);
+    assert!(!settle(&db.lock().unwrap(), "zzz"), "once");
+}
+
+/// With mods for the outfit alone, they are her page.
+#[test]
+fn mods_for_an_outfit_alone_are_the_page() {
+    let (t, db) = vivian("alone");
+    t.add("Vivian Banshee/Shore", &meshes(OUTFIT));
+    t.add("Vivian Banshee/Beach", &meshes(&["723bccec", "3060793b"]));
+    t.live(&db);
     turn(&db, "Shore", true);
-    assert_eq!(on_now(&db), ["Shore", "Umbrella"]);
-    assert_eq!(group_of(&db, "Shore"), page);
+    let page = page_of(&load(&db.lock().unwrap(), "zzz"), "Vivian Banshee").unwrap();
+    for n in ["Shore", "Beach"] { assert_eq!(group_of(&db, n), page, "{n}"); }
+    turn(&db, "Beach", true);
+    assert_eq!(on_now(&db), ["Beach"]);
 }
 
 #[test]

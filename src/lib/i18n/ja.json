@@ -7771,5 +7771,9 @@
  "Changes the key from {old} to {key} in {ini}. Undo puts the old line back": "{ini}のキーを{old}から{key}に変更します。元に戻すと前の行に戻ります",
  "Press the key you want for this toggle, and gachamod writes it into {ini}. Undo puts the old line back": "この切り替えに使いたいキーを押すと、gachamodが{ini}に書き込みます。元に戻すと前の行に戻ります",
  "Opens the details, to press the new key": "詳細を開いて、新しいキーを押します",
- "Changed the key of {section} in {ini} from {old} to {key}": "{ini}の{section}のキーを{old}から{key}に変更しました"
+ "Changed the key of {section} in {ini} from {old} to {key}": "{ini}の{section}のキーを{old}から{key}に変更しました",
+ "This one only shows on {outfit}. The mod's page has another for {other}.": "これは「{outfit}」でしか表示されません。MODのページに「{other}」用がもう1つあります。",
+ "The mod's page has another for {other}.": "MODのページに「{other}」用がもう1つあります。",
+ "Puts {file} in beside this one. Both stay on, each for one outfit": "{file}をこのMODと並べて入れます。どちらもオンのままで、それぞれの衣装に使われます",
+ "This one only shows on {outfit}. The mod's page has another for the usual outfit.": "これは「{outfit}」でしか表示されません。MODのページにデフォルト衣装用がもう1つあります。"
 }

@@ -776,7 +776,9 @@ names; research.md, section 5, has the rules. The UI (screens/library/OutfitTag.
 outfits has tabs above its mods on its page (`SkinTabs`): Usual outfit first, then one per official outfit, each with its
 picture (the wiki's for the outfit's name, through lib/portraits.ts, else the character's) and a count. A mod is under
 its outfit's tab, and under Usual outfit when it has none, which includes a mod for the usual look and an outfit
-(`skinOf`). `route.outfit` holds the tab (undefined for the usual one), so Back comes back to it. Left and Right on the tabs,
+(`skinOf`). Mods for different looks don't take each other's place (`library/bodies.rs`), and a page that has a file for
+each look gives one of each at install, or later from the mod's details (`gamebanana.ts` `otherLooks`,
+`screens/library/OtherLooks.tsx`). `route.outfit` holds the tab (undefined for the usual one), so Back comes back to it. Left and Right on the tabs,
 Q and E anywhere on the page, and the controller's bumpers (a `padtabs` window event App.tsx sends first) switch them.
 A "Needs <outfit>" tag in the mod's details and in Browse's details, which opens that tab; an Outfit submenu in the
 mod menu and an Outfit field in details; the outfit after the mod's name in the F7 window. Cards carry no outfit tag.

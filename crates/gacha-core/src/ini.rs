@@ -2554,6 +2554,9 @@ pub fn conflicts(db: &Db, game: &str) -> Result<Vec<ConflictGroup>> {
         list.sort_unstable();
         list.dedup();
         if list.len() < 2 || list.len() >= COMMON_HASH { continue; }
+        // the looks of one mod, each in a file of its own, have the hair and the face in common, by the same author
+        let half = |i: usize| (mods[i].source.as_ref().map(|s| s.mod_id).filter(|id| *id > 0), &mods[i].outfit);
+        if list.iter().all(|&i| half(i).0.is_some() && half(i).0 == half(list[0]).0) && list.iter().map(|&i| half(i).1).collect::<HashSet<_>>().len() == list.len() { continue; }
         groups.entry(list).or_default().push(h);
     }
     // a mod is the first of many groups: its folder is walked once, not once per group

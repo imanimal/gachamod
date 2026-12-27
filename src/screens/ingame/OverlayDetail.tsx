@@ -10,6 +10,7 @@ import { LazyImg } from "../../ui/LazyImg";
 import { Portrait } from "../../ui/Portrait";
 import { installLatest } from "../browse/actions";
 import { openGbMod } from "../browse/state";
+import { OtherLooks } from "../library/OtherLooks";
 import { pictureOf } from "../library/Preview";
 import type { Route } from "../../lib/store";
 import type { Mark } from "../fixes/marks";
@@ -17,9 +18,11 @@ import { useWishRing, type TileState } from "./OverlayTiles";
 import type { Who } from "./overlayWho";
 
 /** One mod in full, in the place of its character's mods: what turns it on stands beside the name, above everything. */
-export function ModDetail({ game, m, group, state, ring, trouble, onTrouble, onBack, onShow, onTurn, onKeys, onApp, onWrong, onTag }: {
+export function ModDetail({ game, m, mods, group, state, ring, trouble, onTrouble, onBack, onShow, onTurn, onKeys, onApp, onWrong, onTag }: {
   /** What is wrong with it, and the way to its card on Problems. */
   trouble: Mark | null; onTrouble: (to: Route) => void;
+  /** The game's mods, for which of its other looks are in. */
+  mods: ModEntry[];
   game: GameId; m: ModEntry; group: Who | null; state: TileState; ring: boolean; onBack: () => void; onShow: (w: Who, slot: number) => void; onTurn: (on: boolean) => void;
   /** Its keys on the Keys tab. */
   onKeys: () => void;
@@ -67,6 +70,7 @@ export function ModDetail({ game, m, group, state, ring, trouble, onTrouble, onB
           : <Badge tone="accent">{t("Update")}</Badge>)}
         {m.tags.map((tag) => <Badge key={tag} title={t("Show every character with a mod tagged \"{tag}\"", { tag })} onClick={() => onTag(tag)}>{tag}</Badge>)}
       </p>}
+      <OtherLooks game={game} mod={m} mods={mods} />
       {m.notes && <p className="ov-notes">{m.notes}</p>}
       <div className="ov-detail-a">
         {!!m.source?.modId && <Button size="sm" icon="browse" onClick={() => openGbMod(m.source!.modId)}

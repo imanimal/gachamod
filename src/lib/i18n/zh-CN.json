@@ -8342,5 +8342,9 @@
  "Changes the key from {old} to {key} in {ini}. Undo puts the old line back": "把 {ini} 中的按键从 {old} 改为 {key}。撤销会恢复原来的那一行",
  "Press the key you want for this toggle, and gachamod writes it into {ini}. Undo puts the old line back": "按下你想给这个开关用的按键，gachamod 会把它写进 {ini}。撤销会恢复原来的那一行",
  "Opens the details, to press the new key": "打开详情，在那里按下新按键",
- "Changed the key of {section} in {ini} from {old} to {key}": "已把 {ini} 中 {section} 的按键从 {old} 改为 {key}"
+ "Changed the key of {section} in {ini} from {old} to {key}": "已把 {ini} 中 {section} 的按键从 {old} 改为 {key}",
+ "This one only shows on {outfit}. The mod's page has another for {other}.": "这个只在“{outfit}”上显示。模组页面上还有“{other}”用的另一个。",
+ "The mod's page has another for {other}.": "模组页面上还有“{other}”用的另一个。",
+ "Puts {file} in beside this one. Both stay on, each for one outfit": "把 {file} 装在这个旁边。两个都保持开启，各管各的服装",
+ "This one only shows on {outfit}. The mod's page has another for the usual outfit.": "这个只在“{outfit}”上显示。模组页面上还有初始服装用的另一个。"
 }

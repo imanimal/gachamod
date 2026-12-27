@@ -7773,5 +7773,9 @@
  "Changes the key from {old} to {key} in {ini}. Undo puts the old line back": "{ini}의 키를 {old}에서 {key}(으)로 바꿉니다. 실행 취소하면 이전 줄로 돌아갑니다",
  "Press the key you want for this toggle, and gachamod writes it into {ini}. Undo puts the old line back": "이 토글에 쓸 키를 누르면 gachamod가 {ini}에 적어 넣습니다. 실행 취소하면 이전 줄로 돌아갑니다",
  "Opens the details, to press the new key": "세부 정보를 열어 새 키를 누릅니다",
- "Changed the key of {section} in {ini} from {old} to {key}": "{ini}의 {section} 키를 {old}에서 {key}(으)로 바꿨습니다"
+ "Changed the key of {section} in {ini} from {old} to {key}": "{ini}의 {section} 키를 {old}에서 {key}(으)로 바꿨습니다",
+ "This one only shows on {outfit}. The mod's page has another for {other}.": "이 모드는 {outfit}에서만 보입니다. 모드 페이지에 {other}용이 따로 있습니다.",
+ "The mod's page has another for {other}.": "모드 페이지에 {other}용이 따로 있습니다.",
+ "Puts {file} in beside this one. Both stay on, each for one outfit": "{file}을(를) 이 모드 옆에 설치합니다. 둘 다 켜져 있고 각각 자기 의상에 쓰입니다",
+ "This one only shows on {outfit}. The mod's page has another for the usual outfit.": "이 모드는 {outfit}에서만 보입니다. 모드 페이지에 기본 의상용이 따로 있습니다."
 }

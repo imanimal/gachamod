@@ -14,6 +14,7 @@ import { HOLD, joins, tied, track } from "./activity";
 import { localJob } from "./progress";
 import { doneHint } from "../shell/hints";
 import { hasEditions, rightEdition, sameEdition } from "./editions";
+import { USUAL_LOOK, findOutfit, outfitsOf, words, type Outfit } from "./outfits";
 import { keptAlready, queuedFor } from "./needs";
 import { t } from "./i18n";
 import { isAdult, noteRatings } from "./adult";
@@ -1915,7 +1916,9 @@ export async function queueModFile(game: GameId, mod: GbMod, file: GbFile, repla
     const have = new Set((await library.list(game)).map((m) => stem(m.source?.fileName ?? "")));
     for (const f of set) if (f !== file && !f.flagged && !(PREREQUISITE.test(f.description) && have.has(stem(f.name)))) await queue.add(partRequest(game, mod, f, set));
   }
-  if (picked && !replaces && set.length === 1 && filesToPick(mod) > 1) pickedOf.set(mod.id, filesToPick(mod)); else pickedOf.delete(mod.id);
+  const looks = picked && !replaces && set.length === 1 ? otherLooks(game, mod, file) : [];
+  for (const l of looks) await queueLook(game, mod, l.look, l.file);
+  if (picked && !replaces && set.length === 1 && !looks.length && filesToPick(mod) > 1) pickedOf.set(mod.id, filesToPick(mod)); else pickedOf.delete(mod.id);
   noteUsage("download queued", { game, kind: replaces ? "update" : "new" });
   doneHint("install");
   queuedFor(game);
@@ -2046,6 +2049,54 @@ export function fileSet(mod: GbMod, file: GbFile): GbFile[] {
   if (!p) return [file];
   const l = current.flatMap((f) => { const m = part(f); return m && m[1] === p[1] && m[3] === p[3] ? [{ f, n: Number(m[2]) }] : []; });
   return complete(l, l.length) ? l.map((x) => x.f) : [file];
+}
+
+// ── a mod for several looks of a character, each in a file of its own ──
+
+const USUAL_WORD = /\b(base|default|original|og|normal|vanilla|usual|regular)\b/i;
+/** "BEACH SKIN", "Swimsuit", "paid skin": the official outfit, on a page whose title says it has one. */
+const SKIN_WORD = /\b(beach|summer|swimsuit|skin|outfit)\b/i;
+const NO_SKIN = /\b(base|default|original|og|normal|vanilla|usual|regular|no|any|each|every|my|the|this|her|his) (skin|outfit|costume)\b/gi;
+/** "Yuzuha (+Beach Skin)", "High Heels (OG+Skin)", "(Skin included)". */
+const SKIN_TITLE = /[+&]\s*(?:[\w'\u2019/ ]{0,24}\s)?skins?\b|\bskins? included\b|\bboth skins\b/i;
+/** Has every look in it already, or isn't one to take. */
+const EVERY_LOOK = /\b(both|all|collection|pack)\b/i, NOT_A_LOOK = /\b(old|outdated|wip|textures?|dds)\b/i;
+
+/** The look a file is for by its words: an official outfit's id, USUAL_LOOK, or null when they say more than one or none that is known. */
+function lookOf(f: Pick<GbFile, "name" | "description">, outfits: Outfit[], promised: boolean): string | null {
+  const text = words(says(f)).join(" "), named = outfits.filter((o) => [o.name, ...(o.aka ?? [])].some((p) => ` ${text} `.includes(` ${words(p).join(" ")} `)));
+  if (named.length) return named.length === 1 && !USUAL_WORD.test(text) ? named[0]!.id : null;
+  if (promised && SKIN_WORD.test(text.replace(NO_SKIN, " "))) return outfits.length === 1 ? outfits[0]!.id : null;
+  return USUAL_LOOK;
+}
+
+/** The files of a page for the character's other looks, one for each, the one most like `file`: authors put the usual outfit and a
+ *  bought one into files of their own, and each only shows on its own look. `mine`: the look `file` is for, when its hashes said so.
+ *  Checked against what is inside, on 2,956 pages of characters with official outfits: all 15 it could be held against were right. */
+export function otherLooks(game: GameId, mod: Pick<GbMod, "name" | "character" | "files">, file: Pick<GbFile, "id" | "name" | "description">, mine?: string): Array<{ look: string; file: GbFile }> {
+  const outfits = outfitsOf(game, mod.character);
+  if (!outfits.length || EVERY_LOOK.test(says(file))) return [];
+  const promised = SKIN_TITLE.test(mod.name) || outfits.some((o) => ` ${words(mod.name.split("+").slice(1).join(" ")).join(" ")} `.includes(` ${words(o.name).join(" ")} `));
+  const own = mine ?? lookOf(file, outfits, promised);
+  if (!own) return [];
+  const plain = (f: Pick<GbFile, "name" | "description">) => new Set(words(says(f)).filter((w) => !/^v?\d+[a-z]?$/.test(w) && !SKIN_WORD.test(w) && !USUAL_WORD.test(w)));
+  const a = plain(file), like = (f: GbFile) => { const b = plain(f); return (2 * [...b].filter((w) => a.has(w)).length) / Math.max(1, a.size + b.size); };
+  const best = new Map<string, GbFile>();
+  for (const f of mod.files) {
+    if (f.id === file.id || f.archived || f.flagged || isSourceFile(f) || f.size < INIS_MAX || BESIDE.test(says(f)) || EVERY_LOOK.test(says(f)) || NOT_A_LOOK.test(says(f))) continue;
+    const look = lookOf(f, outfits, promised);
+    // "nothing said" is the usual look only where the title says there is another
+    if (!look || look === own || (look === USUAL_LOOK && !promised && !USUAL_WORD.test(says(f)))) continue;
+    const was = best.get(look);
+    if (!was || like(f) > like(was) || (like(f) === like(was) && f.downloads > was.downloads)) best.set(look, f);
+  }
+  return [...best].map(([look, f]) => ({ look, file: f }));
+}
+
+/** Queue the file for another look of a mod. It goes on beside the one for the look that is in. */
+export function queueLook(game: GameId, mod: GbMod, look: string, file: GbFile): Promise<QueueItem> {
+  const r = buildRequest(game, mod, file), outfit = findOutfit(game, mod.character, look);
+  return queue.add({ ...r, main: null, meta: { ...r.meta, name: `${mod.name} (${outfit?.name ?? t("Usual outfit")})` } });
 }
 
 /** A file name without its version numbers and extension, to tell a new version of a file from an alternate one. */

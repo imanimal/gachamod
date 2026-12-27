@@ -1,6 +1,6 @@
 // Tests for the GameBanana helpers that don't need a DOM: links, list parsing, update checks.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HQ_PASS, bestFile, filesToPick, queueDirectFile, takePickedOf, borrowedRecord, buildRequest, characterList, fileSet, isSourceFile, gbLinkTarget, hasNewerFile, hqScore, hqShape, imageToCover, kindOf, listByCreators, listMods, modPage, nameClose, neededMods, onCharacters, parseGbLink, parseSources, passwordsIn, queueModFile, topMods, updateFile, versionsOf, wordsFirst } from "./gamebanana";
+import { HQ_PASS, otherLooks, bestFile, filesToPick, queueDirectFile, takePickedOf, borrowedRecord, buildRequest, characterList, fileSet, isSourceFile, gbLinkTarget, hasNewerFile, hqScore, hqShape, imageToCover, kindOf, listByCreators, listMods, modPage, nameClose, neededMods, onCharacters, parseGbLink, parseSources, passwordsIn, queueModFile, topMods, updateFile, versionsOf, wordsFirst } from "./gamebanana";
 import { queue, type ModEntry, type QueueItem } from "./api";
 import type { GbFile, GbMod } from "./gamebanana";
 
@@ -302,6 +302,31 @@ describe("pages with several files", () => {
     await expect(queueModFile("ss", m, m.files[2]!)).rejects.toThrow("virus scan found something in coat_new.zip");
     expect(sent).toHaveBeenCalledTimes(2);
     sent.mockRestore();
+  });
+
+  it("takes the file for each look, in the edition it picked", async () => {
+    // as the page has them: the bought outfit's files went up seconds after the usual one's
+    const yuzuha = { ...page([f(1511852, "yuzuha_-_bottom_heavy.zip", "BASE SKIN | SFW Variants Only", 9 * D, 28e6, 7844), f(1511851, "yuzuha_daylight_skin_-_bottom_heavy.zip", "BEACH SKIN | SFW Variants Only", 9 * D, 15e6, 4223),
+      f(1516188, "yuzuha_-_bottom_heavy_nsfw_.zip", "BASE SKIN | NSFW Variants Included", 10 * D, 28e6, 25061), f(1516187, "yuzuha_daylight_skin_-_bottom_heavy_nsfw_.zip", "BEACH SKIN | NSFW Variants Included", 10 * D + 3, 15e6, 12413)]),
+      id: 612815, name: "Yuzuha (+Beach Skin) - Bottom Heavy", character: "Yuzuha Ukinami", images: [], category: null, submitter: null, version: null } as unknown as GbMod;
+    const sent = vi.spyOn(queue, "add").mockImplementation(async (r) => ({ id: 1, req: r }) as unknown as QueueItem);
+    await queueModFile("zzz", yuzuha, bestFile(yuzuha)!, undefined, true);
+    expect(sent.mock.calls.map(([r]) => [r.fileId, r.meta.name])).toEqual([[1516188, "Yuzuha (+Beach Skin) - Bottom Heavy"], [1516187, "Yuzuha (+Beach Skin) - Bottom Heavy (Tanuki in Broad Daylight)"]]);
+    sent.mockClear();
+    // one the player picked from the list comes alone
+    await queueModFile("zzz", yuzuha, yuzuha.files[1]!);
+    expect(sent.mock.calls.map(([r]) => r.fileId)).toEqual([1511851]);
+    sent.mockRestore();
+    // what is missing beside the half that is in
+    expect(otherLooks("zzz", yuzuha, yuzuha.files[3]!, "tanuki-in-broad-daylight").map((l) => [l.look, l.file.id])).toEqual([["default", 1516188]]);
+    const ye = { ...yuzuha, name: "YeShunguang +Skin - H Redux (Bottom Heavy|Vanilla)", character: "Ye Shunguang", files: [f(1, "ye_shunguang_-_hazeker_redux_3023d.zip", "SFW Variants Only", 10 * D, 42e6, 3920), f(2, "ye_shunguang_-_hazeker_redux_nsfw__46bb2.zip", "NSFW Variants Included", 10 * D, 42e6, 19441),
+      f(3, "ye_shunguang_dress_skin_-_hazeker_redux.zip", "DRESS SKIN - SFW Variants Only", 10 * D + 1, 43e6, 1755), f(4, "ye_shunguang_dress_skin_-_hazeker_redux_nsfw_.zip", "DRESS SKIN - NSFW Variants Included", 10 * D + 1, 43e6, 10170)] };
+    expect(otherLooks("zzz", ye, ye.files[2]!, "touch-of-dawnlight").map((l) => [l.look, l.file.id])).toEqual([["default", 1]]);
+    expect(otherLooks("zzz", ye, ye.files[1]!).map((l) => [l.look, l.file.id])).toEqual([["touch-of-dawnlight", 4]]);
+    // a page that says nothing about looks, one file with both, and a character with only the usual outfit
+    expect(otherLooks("zzz", { ...ye, name: "Ye in a coat" }, ye.files[1]!)).toEqual([]);
+    expect(otherLooks("zzz", ye, { id: 9, name: "ye_both.zip", description: "" })).toEqual([]);
+    expect(otherLooks("zzz", { ...ye, character: "Nobody" }, ye.files[1]!)).toEqual([]);
   });
 
   it("knows files that only work together", () => {

@@ -10215,5 +10215,9 @@
  "Changes the key from {old} to {key} in {ini}. Undo puts the old line back": "Меняет клавишу с {old} на {key} в {ini}. Отмена вернёт прежнюю строку",
  "Press the key you want for this toggle, and gachamod writes it into {ini}. Undo puts the old line back": "Нажмите клавишу для этого переключателя, и gachamod запишет её в {ini}. Отмена вернёт прежнюю строку",
  "Opens the details, to press the new key": "Открывает подробности, чтобы нажать новую клавишу",
- "Changed the key of {section} in {ini} from {old} to {key}": "Клавиша {section} в {ini} изменена с {old} на {key}"
+ "Changed the key of {section} in {ini} from {old} to {key}": "Клавиша {section} в {ini} изменена с {old} на {key}",
+ "This one only shows on {outfit}. The mod's page has another for {other}.": "Этот виден только с нарядом «{outfit}». На странице мода есть ещё один для «{other}».",
+ "The mod's page has another for {other}.": "На странице мода есть ещё один для «{other}».",
+ "Puts {file} in beside this one. Both stay on, each for one outfit": "Ставит {file} рядом с этим. Оба остаются включёнными, каждый для своего наряда",
+ "This one only shows on {outfit}. The mod's page has another for the usual outfit.": "Этот виден только с нарядом «{outfit}». На странице мода есть ещё один для обычного наряда."
 }

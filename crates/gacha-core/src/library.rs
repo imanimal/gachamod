@@ -86,7 +86,7 @@ mod parts;
 pub use parts::{merge, parts, parts_in, set_part, ModPart};
 pub(crate) use parts::{drawn_by, same_look};
 mod bodies;
-pub(crate) use bodies::{a_skin, another_form, forget as forget_bodies};
+pub(crate) use bodies::{a_skin, another_form, for_outfit, forget as forget_bodies};
 mod splits;
 pub use splits::{leave_splits, put_together, splits, take_apart, Split, SplitBack, SplitPart, SplitsDone};
 pub(crate) use splits::states_of;
