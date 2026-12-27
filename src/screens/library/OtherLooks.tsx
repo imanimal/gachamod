@@ -8,13 +8,17 @@ import { t } from "../../lib/i18n";
 import { USUAL_LOOK, findOutfit, outfitsOf } from "../../lib/outfits";
 import { Button } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
+import { showDownloads } from "../../lib/toastGo";
 import { toast } from "../../ui/toast";
+import { useQueueStep } from "../browse/cardQueue";
 import "./submod.css";
 
 export function OtherLooks({ game, mod, mods }: { game: GameId; mod: ModEntry; mods: ModEntry[] }) {
   const id = mod.source?.site === "gamebanana" && outfitsOf(game, mod.character).length ? mod.source.modId : 0;
   const [page, setPage] = useState<GbMod | null>(null);
-  const [asked, setAsked] = useState<string[]>([]);
+  /** The looks asked for, and the one on its way to the queue. A download that fails or is called off frees its button. */
+  const [asked, setAsked] = useState<string[]>([]), [adding, setAdding] = useState<string | null>(null);
+  const step = useQueueStep(game, id);
   useEffect(() => {
     setPage(null);
     setAsked([]);
@@ -28,6 +32,12 @@ export function OtherLooks({ game, mod, mods }: { game: GameId; mod: ModEntry; m
   const mine = mod.outfit ?? USUAL_LOOK, file = page.files.find((f) => f.id === mod.source!.fileId) ?? { id: mod.source.fileId ?? 0, name: mod.source.fileName ?? "", description: "" };
   const have = new Set(mods.filter((m) => m.source?.modId === id).map((m) => m.outfit ?? USUAL_LOOK));
   const missing = otherLooks(game, { ...page, character: mod.character }, file, mine).filter((l) => !have.has(l.look));
+  const get = async (l: (typeof missing)[number]) => {
+    setAdding(l.look);
+    setAsked((a) => [...a, l.look]);
+    try { await queueLook(game, { ...page, character: mod.character }, l.look, l.file); toast(t("Downloading the mod"), false, showDownloads()); }
+    catch (e) { toast(errorText(e), true); } finally { setAdding(null); }
+  };
   return missing.map((l) => {
     const other = findOutfit(game, mod.character, l.look)?.name ?? "", own = findOutfit(game, mod.character, mine)?.name;
     return (
@@ -35,8 +45,8 @@ export function OtherLooks({ game, mod, mods }: { game: GameId; mod: ModEntry; m
         <Icon name="shirt" />
         <span>{l.look === USUAL_LOOK ? t("This one only shows on {outfit}. The mod's page has another for the usual outfit.", { outfit: own ?? "" }) : own ? t("This one only shows on {outfit}. The mod's page has another for {other}.", { outfit: own, other }) : t("The mod's page has another for {other}.", { other })}</span>
         <span className="submod-hint-a">
-          <Button size="sm" variant="secondary" icon="install" busy={asked.includes(l.look)} title={t("Puts {file} in beside this one. Both stay on, each for one outfit", { file: l.file.name })}
-            onClick={() => { setAsked((a) => [...a, l.look]); queueLook(game, { ...page, character: mod.character }, l.look, l.file).catch((e) => { setAsked((a) => a.filter((x) => x !== l.look)); toast(errorText(e), true); }); }}>{t("Install")}</Button>
+          <Button size="sm" variant="secondary" icon="install" busy={adding === l.look || (!!step && asked.includes(l.look))} title={t("Puts {file} in beside this one. Both stay on, each for one outfit", { file: l.file.name })}
+            onClick={() => void get(l)}>{t("Install")}</Button>
         </span>
       </div>
     );
