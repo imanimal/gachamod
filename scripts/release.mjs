@@ -20,6 +20,8 @@
 //                              reads "gachamod is going back to 1.0.0-alpha", never as an upgrade.
 // --replace                    the version is out already: its files, page and tag become this build's. Copies update to it by its
 //                              build number. Without it, a version that is out stops the script.
+// --built                      take the installer that is built already (npm run installer), when it's of this version and newer than the
+//                              last commit that changed the program, instead of building it again.
 // --force                      copies install it without asking, even with updates set to only tell, and say so
 //                              in one toast afterwards. Copies with updates turned off still never look.
 // --promote <tag>              build nothing: rewrite the gachamod part of that release's latest.json (kind revert
@@ -41,7 +43,7 @@
 // release's tag, builds the AppImage from the release's commit, adds it to the release and adds "linux-x86_64" to this
 // latest.json (scripts/build-appimage.mjs). --promote keeps that entry, since it only rewrites the "gachamod" block.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -64,7 +66,7 @@ const fail = (text) => { console.error(text); process.exit(1); };
 
 // ── arguments ──
 
-const USAGE = `Usage: npm run release -- [version] [--replace] [--notes "text"] [--kind next|fix|revert] [--force] [--dry-run]
+const USAGE = `Usage: npm run release -- [version] [--replace] [--built] [--notes "text"] [--kind next|fix|revert] [--force] [--dry-run]
        npm run release -- --promote <tag> [--kind next|fix|revert] [--force] [--dry-run]
        npm run release -- [version] --unsigned [--notes "text"] [--dry-run]
        npm run release -- --sign <tag> [--kind next|fix] [--force] [--dry-run]`;
@@ -77,6 +79,7 @@ let notes = null;
 let news = null; // what installed copies show about the update; without it, the notes
 let kind = null;
 let force = false;
+let made = false; // the installer is built already
 let replace = false; // the version is out already, and this takes its place
 let promote = null;
 let dryRun = false;
@@ -90,6 +93,7 @@ for (let i = 0; i < args.length; i++) {
     if (!KINDS.includes(kind)) fail(`--kind is one of ${KINDS.join(", ")}, not "${kind}".`);
   } else if (args[i] === "--force") force = true;
   else if (args[i] === "--replace") replace = true;
+  else if (args[i] === "--built") made = true;
   else if (args[i] === "--dry-run") dryRun = true;
   else if (args[i] === "--unsigned") unsigned = true;
   else if (args[i] === "--sign") {
@@ -300,7 +304,12 @@ const env = { ...process.env };
 if (unsigned) delete env.TAURI_SIGNING_PRIVATE_KEY;
 else env.TAURI_SIGNING_PRIVATE_KEY ??= readFileSync(keyFile, "utf8").trim();
 env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ??= "";
-const built = spawnSync("node", [at("scripts/build-installer.mjs")], { cwd: root, stdio: "inherit", env });
+if (made) {
+  const changed = Number(run("git", ["log", "-1", "--format=%ct", "--", "src", "src-tauri", "src-setup", "crates", "curated", "package.json", "Cargo.toml", "Cargo.lock"]).out) * 1000;
+  const file = at(`target/release/bundle/nsis/gachamod_${version}_x64-setup.exe`);
+  if (build !== Number(run("git", ["show", `HEAD:${BUILD_FILE}`]).out) || !existsSync(file) || statSync(file).mtimeMs < changed) fail("--built: there is no installer of this version and build made after the last change. Leave it out to build one.");
+}
+const built = made ? { status: 0 } : spawnSync("node", [at("scripts/build-installer.mjs")], { cwd: root, stdio: "inherit", env });
 if (built.status !== 0) fail("The build failed, so nothing was released. A version change stays in your working tree.");
 if (spawnSync("node", [at("scripts/no-testing.mjs"), at("dist")], { cwd: root, stdio: "inherit" }).status !== 0) fail("Players would get the testing tools (above), so nothing was released.");
 
