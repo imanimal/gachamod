@@ -23,6 +23,13 @@ const WORDS = {
     "nte-move": ["Switching managers", "From Aurora, in one click."],
     // the menu is off there until it's turned on
     "sp-swap": ["Changing\nskins", "F7 opens a menu over the game. Pick a skin and your character's wearing it. Turn it on in Settings first."],
+    storage: ["Storage", "See what takes up disk space, and clear out what you don't need."],
+    downloads: ["Slow downloads", "A download that stays slow moves to another GameBanana server and carries on."],
+    foryou: ["Mods for you", "Picked from the characters you have mods for and the creators you follow."],
+    reshade: ["ReShade", "Filters over the picture. You paste one line into XXMI Launcher, once."],
+    // the .pak games take ReShade and OptiScaler straight into their folder
+    "sp-reshade": ["ReShade, OptiScaler", "Filters over the picture and another upscaler, both set up from the app."],
+    "nte-reshade": ["ReShade, OptiScaler", "Filters over the picture and another upscaler, both set up from the app."],
     "sp-themes": ["Themes", "The app looks like Silver Palace's own menus, in dark or light."],
     "nte-themes": ["Themes", "The app looks like NTE's own menus, in dark or light."],
   },
@@ -73,15 +80,15 @@ export const lookOf = (game) => LOOKS.find((l) => l.id === game) ?? COMMUNITY[ga
  *  setting, and its card says so. Silver Palace and NTE read .pak mods: no toggles, no keys, no fixes. The covers people see
  *  are covers.mjs's. */
 export const KINDS = {
-  gi: ["cover", "install", "swap", "toggles", "move", "profiles", "keys"],
-  zzz: ["cover", "install", "swap", "toggles", "fix", "move", "profiles", "keys"],
-  hsr: ["cover", "install", "toggles", "move", "profiles"],
-  ww: ["cover", "install", "toggles", "fix", "move", "profiles"],
-  ef: ["cover", "install", "toggles", "move", "profiles"],
-  hi3: ["cover", "install", "toggles", "move", "profiles"],
+  gi: ["cover", "install", "swap", "toggles", "move", "profiles", "keys", "storage", "downloads", "foryou", "reshade"],
+  zzz: ["cover", "install", "swap", "toggles", "fix", "move", "profiles", "keys", "storage", "downloads", "foryou", "reshade"],
+  hsr: ["cover", "install", "toggles", "move", "profiles", "storage", "downloads", "foryou", "reshade"],
+  ww: ["cover", "install", "toggles", "fix", "move", "profiles", "storage", "downloads", "foryou", "reshade"],
+  ef: ["cover", "install", "toggles", "move", "profiles", "storage", "downloads", "foryou", "reshade"],
+  hi3: ["cover", "install", "toggles", "move", "profiles", "storage", "downloads", "foryou", "reshade"],
   pgr: ["cover", "install", "profiles"], p5x: ["cover", "install", "profiles"], gf2: ["cover", "install", "profiles"],
   idv: ["cover", "install", "profiles"], ss: ["cover", "install", "profiles"],
-  sp: ["cover", "install", "swap", "move", "profiles", "themes"], nte: ["cover", "install", "move", "profiles", "themes"],
+  sp: ["cover", "install", "swap", "move", "profiles", "themes", "storage", "downloads", "foryou", "reshade"], nte: ["cover", "install", "move", "profiles", "themes", "storage", "downloads", "foryou", "reshade"],
 };
 const IN = { en: Object.keys(KINDS), "zh-CN": ["gi", "zzz", "ww", "ef"] };
 
@@ -98,6 +105,13 @@ const PIECE = {
   move: { wide: true, shot: "card-move", at: ["rows", 14, 6], box: [88, 376, 1424, 700] },
   profiles: { wide: true, shot: "card-profiles", at: ["grid", 9, 9], box: [88, 376, 1424, 700] },
   keys: { shot: "card-keys", at: ["who", 14, 14], scale: 2.25, box: [740, 72, 1000, 1000] },
+  storage: { wide: true, pieces: [
+    { shot: "card-storage", at: ["head", 14, 12], box: [88, 376, 1424, 158] },
+    { shot: "card-storage", at: ["rows", 14, 2], box: [88, 558, 1424, 500] },
+  ] },
+  downloads: { wide: true, shot: "card-downloads", at: ["view", 0, -132], box: [88, 376, 1424, 700] },
+  foryou: { wide: true, shot: "card-foryou", at: ["grid", 12, 12], box: [88, 376, 1424, 700] },
+  reshade: { wide: true, shot: "card-reshade", at: ["panel", 0, 0], box: [88, 376, 1424, 700] },
   themes: { pieces: [
     { shot: "card-look-light", at: ["page", 0, 0], scale: 1.5, box: [860, 72, 1000, 700] },
     { shot: "card-look", at: ["page", 0, 0], scale: 1.5, box: [680, 316, 1000, 1000] },
@@ -105,6 +119,9 @@ const PIECE = {
 };
 /** Where one card's piece differs from its kind's: by game, or by game and language. */
 const OWN = {
+  // both panels, one under the other
+  "sp-reshade": { pieces: [{ shot: "card-reshade", at: ["panel", 0, 0], box: [88, 376, 1424, 212] }, { shot: "card-reshade", at: ["opti", 0, 0], box: [88, 604, 1424, 380] }] },
+  "nte-reshade": { pieces: [{ shot: "card-reshade", at: ["panel", 0, 0], box: [88, 376, 1424, 212] }, { shot: "card-reshade", at: ["opti", 0, 0], box: [88, 604, 1424, 380] }] },
   // two managers: a panel that ends under them
   "hi3-move": { box: [88, 424, 1424, 356] },
   // its rows sit lower
@@ -127,7 +144,8 @@ export function card(id, lang = "en") {
     size: [1600, 900], pieces: (p.pieces ?? [p]).map((x) => ({ ...x, shot: `${game}-${x.shot}` })) };
 }
 
-export const cards = (lang = "en") => IN[lang].flatMap((game) => KINDS[game].map((kind, i) => card(`${game}-${i + 1}-${kind}`, lang)));
+// a kind without words in a language has no card there
+export const cards = (lang = "en") => IN[lang].flatMap((game) => KINDS[game].flatMap((kind, i) => (kind === "cover" || WORDS[lang][`${game}-${kind}`] || WORDS[lang][kind] ? [card(`${game}-${i + 1}-${kind}`, lang)] : [])));
 
 /** The pictures outside the galleries, for gachamod itself: link previews, GitHub, the README, Ko-fi. The name with what
  *  it is, the headline, and Home in three games' themes, back to front. `words`: [left, top, size against the 1600 card]. */

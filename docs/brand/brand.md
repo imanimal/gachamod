@@ -127,7 +127,11 @@ The website's are in `site/src/words.tsx`. The same words go everywhere else, sh
 | toggles | Toggles | Set a mod up once, and everything's still like that next time you play. | a mod's Toggles, a few set |
 | 3d | 3D preview | Turn a mod around before you put it on. | no card: text only (the demo has no real model to show) |
 | drag | Drag and drop | Drop a mod on a character, an outfit or a profile. | a mod mid-drag over a character |
-| storage | Storage | Shows duplicates and mods you never use. | Storage |
+| storage | Storage | See what takes up disk space, and clear out what you don't need. | Storage: the total and its bars |
+| downloads | Slow downloads | A download that stays slow moves to another GameBanana server and carries on. (Under 1 MB/s for 8 seconds with 8 MB or more to go, at most 3 moves: download.rs.) | Downloads: one that moved |
+| foryou | Mods for you | Picked from the characters you have mods for and the creators you follow. | Browse, For you |
+| reshade | ReShade | Filters over the picture. You paste one line into XXMI Launcher, once. | Settings, ReShade |
+| sp-reshade, nte-reshade | ReShade, OptiScaler | Filters over the picture and another upscaler, both set up from the app. (OptiScaler: only these two.) | both panels |
 
 Start steps (in order): 1. Run the installer. 2. Pick your game. No XXMI yet? gachamod installs that too. 3. Press Install
 on a mod, then Play.

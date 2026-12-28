@@ -116,41 +116,136 @@ const PICTURES = "https://raw.githubusercontent.com/imanimal/gachamod/main/docs/
 // to false: every language then gets a row of its own.
 const NEST = true;
 // The cards in pictures/, in gallery order: <game>-<number>-<card>.jpg. build.mjs writes this from the folder. Never by hand.
+// Moving pictures (docs/brand/gifs.mjs), pictures/<game>-<kind>.gif. Only in the text: GameBanana's gallery turns a GIF into a still (2026-12-28).
+const GIFS = { skins: ["zzz", "gi", "hsr", "ww", "ef"], motion: ["zzz", "gi", "hsr", "ww", "hi3", "ef", "nte", "sp"] };
 const SHOTS = {
-  ef: ["cover", "install", "toggles", "move", "profiles"],
+  ef: ["cover", "install", "toggles", "move", "profiles", "storage", "downloads", "foryou", "reshade"],
   gf2: ["cover", "install", "profiles"],
-  gi: ["cover", "install", "swap", "toggles", "move", "profiles", "keys"],
-  hi3: ["cover", "install", "toggles", "move", "profiles"],
-  hsr: ["cover", "install", "toggles", "move", "profiles"],
+  gi: ["cover", "install", "swap", "toggles", "move", "profiles", "keys", "storage", "downloads", "foryou", "reshade"],
+  hi3: ["cover", "install", "toggles", "move", "profiles", "storage", "downloads", "foryou", "reshade"],
+  hsr: ["cover", "install", "toggles", "move", "profiles", "storage", "downloads", "foryou", "reshade"],
   idv: ["cover", "install", "profiles"],
-  nte: ["cover", "install", "move", "profiles", "themes"],
+  nte: ["cover", "install", "move", "profiles", "themes", "storage", "downloads", "foryou", "reshade"],
   p5x: ["cover", "install", "profiles"],
   pgr: ["cover", "install", "profiles"],
-  sp: ["cover", "install", "swap", "move", "profiles", "themes"],
+  sp: ["cover", "install", "swap", "move", "profiles", "themes", "storage", "downloads", "foryou", "reshade"],
   ss: ["cover", "install", "profiles"],
-  ww: ["cover", "install", "toggles", "fix", "move", "profiles"],
-  zzz: ["cover", "install", "swap", "toggles", "fix", "move", "profiles", "keys"],
+  ww: ["cover", "install", "toggles", "fix", "move", "profiles", "storage", "downloads", "foryou", "reshade"],
+  zzz: ["cover", "install", "swap", "toggles", "fix", "move", "profiles", "keys", "storage", "downloads", "foryou", "reshade"],
 };
 // Whose mods each page's pictures show: [mod, its name, who made it]. docs/brand/credits.mjs writes this after the
 // pictures were taken again; everyone who worked on them is in the full list.
 const MODS = {
   gi: [
     [484680,"Nahida Frog",["arakayaya"]],
+    [455666,"Casual Ganyu Outfit",["mimo4e"]],
+    [480654,"Casual Furina",["mimo4e"]],
+    [482033,"Winter Furina",["mimo4e"]],
+    [482520,"Inazuma Ganyu",["Anilyan","mimo4e"]],
+    [484828,"Comfy Furina",["Ghost3048382","Lost_72P"]],
+    [489409,"Chevreuse Altair Cosplay",["tacecapS"]],
+    [493870,"Liyue Paimon V2",["NOPLZNO"]],
+    [499833,"Liyue Furina",["Anilyan","mimo4e"]],
+    [500837,"Honorary Traveler",["NOPLZNO"]],
+    [506263,"Inazuma Furina",["mimo4e","Anilyan","@s_ot7p"]],
+    [509492,"Arlecchino Boss Mod",["Aiui"]],
+    [510973,"Blood Moon Arlecchino",["WintxrsX","Kazukki"]],
+    [515876,"HeyTea Ayaka - DB Edition",["DasBirb","王乾龙Ashsteins","かしゅ丸"]],
+    [519056,"college comfy yanfei꒱ ‧₊˚ (shorts ver included)",["kaichume","kokabiel","BungleScrungle"]],
+    [528925,"Wedding Wriothesley",["AnnXD","lewdlad","Astutes","NOPLZNO"]],
+    [528926,"Wedding Neuvillette",["AnnXD","lewdlad","Astutes"]],
+    [554446,"neuvillette's day off ₊˚⊹ {4 toggles, 4 hairs}",["kaichume","emperorlime","a1192580027","LeoMods_"]],
+    [646632,"☾olumbina: Seraph — Redesign Multitoggle",["Trapezoid_","_ghhijikk_"]],
   ],
   hsr: [
     [605291,"Comfy Castorice",["scopeophilia"]],
+    [460542,"BronyaButInOffice",["NT.PLS"]],
+    [493439,"[Stelle]Hood and ponytail",["metalon"]],
+    [506885,"Stellar Suit: A Stelle Outfit Mod",["ClairGundhildr"]],
+    [508460,"Trailblaze Dress: A Stelle Outfit Mod",["ClairGundhildr","cadumaia27"]],
+    [509728,"Voidblade Suit: An Acheron Outfit Mod",["ClairGundhildr"]],
+    [529420,"Bronya in Uniform",["DrDrem","CuPied"]],
+    [537224,"Street Yunli",["Yomakimura"]],
+    [537940,"Herta Saccharine Lash-Out",["HeftyChunk"]],
+    [539547,"Clara Hood Up",["Yomakimura","Luckyloser17!"]],
+    [540936,"Battlepass/Nameless Honor Firefly",["HeftyChunk"]],
+    [549047,"Simulacrum Pela",["Ceeji"]],
+    [550198,"Decryptor Aventurine",["Ceeji"]],
+    [555327,"march 7th winter date ₊˚⊹ {3 toggles}",["kaichume","emperorlime","fukuumocha","LeoMods_"]],
+    [562299,"• ❥ station skater stelle (6 toggles + menu)",["kaichume","ajawhale","oz-sys"]],
+    [572142,"• ❥ coldfront clara (4 toggles + svarog edit)",["kaichume"]],
+    [579770,"Lavenza Tribbie FIXED!",["MachoNachoMan4"]],
+    [665995,"• ❥ golden night stelle (4 toggles)",["kaichume","ajawhale"]],
+    [698664,"Huohuo: Café Outing! ⋆˚.༄",["Aotanist","purinmods"]],
   ],
   zzz: [
     [612616,"Soldier 11 – Phantom",["Blenderboo"]],
+    [533745,"Piper - Part time job 1.1 fix",["Apowatson","Amewatson"]],
+    [545024,"Qingyi Alternative",["ArcDestiny","emsterchu","hazelberry","AleAlex","MintLightning"]],
+    [563440,"Soul Vessel Miyabi",["Ceeji"]],
+    [563850,"Miyagi - MEvelyn",["Apowatson"]],
+    [565408,"Miyabi Vergil Outfit",["AngelLeyend","Jared Nyts","ll2"]],
+    [572582,"Manager Evelyn (hair edits)",["Tootamato","MaximiliumM"]],
+    [576390,"Lycaon - HSO6",["ArcDestiny"]],
+    [584629,"Trigger - Behind the Visor",["Tootamato"]],
+    [593362,"Hollow Hunter Billy (REDUX)",["ArcDestiny","infamousnight"]],
+    [607444,"Black Ops Soldier 11",["darkest1"]],
+    [610957,"[edit] Miyabi Urban-Casual",["Zamas62","MicCheck12","Ceeji"]],
+    [615499,"Miyabi - Traveler of Time",["MicCheck12"]],
+    [634057,"LUCIA REDESIGN",["Sand-Witch"]],
+    [638353,"Better Call Dialyn",["MajorUzumaki"]],
+    [687961,"John Doe",["scopeophilia"]],
+    [745890,"Sunbringer",["rean.cg"]],
   ],
   ww: [
     [597973,"Changli - Cloak",["Quzmick","caverabbit"]],
+    [525127,"Huanglong Rover v1.2 [PGR]",["JaredNyts","MonkeyObligation"]],
+    [526499,"Encore Juvenile Fleece [PGR]",["JaredNyts"]],
+    [526856,"Mirai Hyōhaku-sha",["RodrigoF"]],
+    [560151,"Sanhua×Vera 散华×薇拉 暗言蔷薇",["Kuzan^","Punishing: Gray Raven"]],
+    [581948,"Phoebe in Wonderland",["mimo4e","morning--coffee"]],
+    [591950,"Shorekeeper x Amaterasu (Onmyoji)",["theovanua"]],
+    [592726,"Zani-Talos (+All Vanilla Forms)",["Quzmick","Nyaned"]],
+    [596145,"Rover - Collab Inspired Outfit",["Quzmick","NekoPixil"]],
+    [598073,"EdgeRunner Carlotta",["RodrigoF","squidchilioil"]],
+    [600476,"Battle Maiden",["RodrigoF"]],
+    [608721,"Fleurdelys Huimu (Wuwa×PGR)",["Actice","Nyaned"]],
+    [613561,"Rover - Ghostrunner/Spectre",["Quzmick","505 Games","Kuro Games","FromSoftware","syphom2204","skrig"]],
+    [623652,"Magical Girl Verina",["Anilyan","bicolexpress"]],
+    [633378,"Gray Raven Commandant over Rover | [PGR]",["JaredNyts"]],
+    [668914,"Aemeath - [Ember Night's Descent] - MECHA",["SuzuNyanK"]],
+    [735544,"Suoming - Tang City",["SpacePig"]],
   ],
   ef: [
     [656548,"Poploong delivery (Transport belt packages)",["jinyangxinji"]],
+    [649328,"Endmin Mask Toggles",["Pummila","caverabbit","Gustav0_","LeoMods_","Satan1c","SilentNightSound","SinsOfSeven","SpectrumQT"]],
+    [649388,"Pogranichnik With Glasses",["GoldesqueMoON"]],
+    [650531,"RabbitHead/邪恶兔头调度员",["fbthust"]],
+    [650953,"塞希女仆",["wuerqi"]],
+    [651105,"Pheobe over Chen",["sofamilesting"]],
+    [652062,"Linguist",["Minnmo"]],
+    [652445,"Gilberta Cyber clothing",["gu_jun","孤军"]],
+    [653023,"Endmin in Casualwear",["Parrley","TanTanTan","Tanuki"]],
+    [654432,"Chen Qianyu-Enterprise",["hosaygo","Nyaned","i-Fox"]],
+    [655397,"Joker",["xucaikui"]],
+    [664897,"The DOCTOR | Male Endmin",["jussiemeow","NeonRookie"]],
+    [667352,"Rossi Cocoa Pufflet",["AzNxde","Yorshka"]],
+    [671785,"白大褂美瞳管理员-White Coat Admin (Meitong)",["Arkschwarz","renaiky","Ger1"]],
+    [691126,"Detective Gilberta",["Farewell in a Dream"]],
+    [692866,"Estella",["Farewell in a Dream"]],
+    [705812,"Rossi",["Farewell in a Dream"]],
+    [749333,"Gilberta Date Cardigan",["Experi42","VitreousGacha"]],
   ],
   hi3: [
     [638839,"Dreamy Cutie - Chenxue",["eliecho"]],
+    [523829,"AE Fu Hua Spring Traveler",["King ArbiterW"]],
+    [573902,"Mei with Horns & Ahoge (+ Dorm chibi)",["Astutes"]],
+    [602403,"Anime HI3d, No UI even Subtitle!",["AiCat"]],
+    [604305,"Cecilia Alternate Universe",["King ArbiterW"]],
+    [624387,"Elysia Wallpaper",["RainEndings"]],
+    [628928,"Cat Eared Elysia - Hi Love Elf",["RainEndings"]],
+    [676670,"Green Tea Deer Youyun",["eliecho"]],
+    [727340,"elysia coloured eyelashes",["himephobia"]],
   ],
   pgr: [
     [722210,"DMC 1 Dante Recolor",["Miruto"]],
@@ -173,6 +268,8 @@ const MODS = {
     [759277,"Munin Café Knit",["DesirexX"]],
     [761715,"Zephyr Mount - Royal Damask",["Kinyco"]],
     [758463,"Male Rover over Hugin",["Malric Vale"]],
+    [757630,"Hide UID",["Daturas"]],
+    [761445,"Zephyr mount skins",["gammersnl1"]],
   ],
   nte: [
     [685300,"Aria As Haniel",["MizukiForFun"]],
@@ -183,6 +280,11 @@ const MODS = {
     [685158,"Satoru Gojo as Baicang",["Nemix3D"]],
     [674771,"Tartaglia (Childe) As Baicang",["Leonaura"]],
     [681278,"Witch Klee Outfit For Sakiri",["mephy-kuns","Abbalovesyou"]],
+    [675288,"Nanally Without Glasses",["LandMark2006"]],
+    [677121,"Anya Forger",["Nemix3D","o-dv89-o"]],
+    [680590,"Yu Narukami",["Nemix3D"]],
+    [735448,"PORSCHE 911 GT3RS MANTHEY",["horiktia77"]],
+    [750647,"Lacrimosa - Winter Coat Collab [v1.1 Remastered]",["mgRi1"]],
   ],
 };
 
@@ -392,8 +494,9 @@ function blocks(g, L) {
   p(features(T, g, L));
   p(translations(g, L));
   p(`${points(T, g, L)}<br>`);
-  for (const [card, alt] of [["swap", "Changing skins in the F7 menu"], ["install", "Installing a mod from GameBanana"], ["move", "Bringing mods over from other managers"],
-    ["toggles", "A mod's toggles"], ["profiles", "Profiles with a key each"]]) out.push({ img: card, alt });
+  out.push({ gif: "skins", alt: "Picking a skin in the F7 menu" }, { gif: "motion", alt: "Going through gachamod" });
+  for (const [card, alt] of [...(GIFS.skins.includes(g.id) ? [] : [["swap", "Changing skins in the F7 menu"]]), ["install", "Installing a mod from GameBanana"], ["move", "Bringing mods over from other managers"],
+    ["toggles", "A mod's toggles"], ["profiles", "Profiles with a key each"], ["storage", "What takes up disk space"], ["foryou", "Mods picked for you"], ["reshade", "ReShade from the app"]]) out.push({ img: card, alt });
 
   h("fixTitle");
   p(`${fixes(T, g, L)}<br><br>`);
@@ -511,7 +614,8 @@ function render(g, mode, without = new Set()) {
     shown.push(name);
     return `<img src="${mode === "preview" ? "pictures/" : PICTURES}${name}.jpg" alt="${esc(alt)}" width="100%"><br><br>`;
   };
-  const html = blocks(g, L).map((b) => b.html ?? image(b.img, b.alt)).join("");
+  const gif = (kind, alt) => GIFS[kind].includes(g.id) ? `<img src="${mode === "preview" ? "pictures/" : PICTURES}${g.id}-${kind}.gif" alt="${esc(alt)}" width="100%"><br><br>` : "";
+  const html = blocks(g, L).map((b) => b.html ?? (b.gif ? gif(b.gif, b.alt) : image(b.img, b.alt))).join("");
   return { html, missing: [...new Set(missing)], shown };
 }
 

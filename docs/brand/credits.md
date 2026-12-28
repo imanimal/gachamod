@@ -1,13 +1,14 @@
 # Mods in the pictures
 
 gachamod's pictures on GameBanana, Caimogu, GitHub and the website show the app full of other people's mods. Here are all
-120 of them, with everyone their pages give credit to. The first name is who posted the mod.
+131 of them, with everyone their pages give credit to. The first name is who posted the mod.
 
 If a mod here is yours and you want it out of the pictures, [open an issue](https://github.com/imanimal/gachamod/issues)
 or leave a comment on gachamod's GameBanana page.
 
 ## Genshin Impact
 
+- [Liyue Furina](https://gamebanana.com/mods/499833) by Anilyan, mimo4e
 - [☾olumbina: Seraph — Redesign Multitoggle](https://gamebanana.com/mods/646632) by [Trapezoid\_](https://gamebanana.com/members/4023288), [\_ghhijikk\_](https://www.tiktok.com/@_ghhijikk_/photo/7547540248343956753?_r=1&_t=ZP-938CIDRbkzu) (Redesign Inspiration)
 - [Arlecchino Boss Mod](https://gamebanana.com/mods/509492) by [Aiui](https://gamebanana.com/members/2803637)
 - [Blood Moon Arlecchino](https://gamebanana.com/mods/510973) by [WintxrsX](https://gamebanana.com/members/3026041) (Sculpt/Textures/Mod), [Kazukki](https://gamebanana.com/members/3355938) (Icons 2.0 version.)
@@ -31,6 +32,7 @@ or leave a comment on gachamod's GameBanana page.
 
 ## Honkai: Star Rail
 
+- [Stellar Suit: A Stelle Outfit Mod](https://gamebanana.com/mods/506885) by ClairGundhildr
 - [\[Stelle\]Hood and ponytail](https://gamebanana.com/mods/493439) by [metalon](https://gamebanana.com/members/2347547)
 - [• ❥ coldfront clara (4 toggles + svarog edit)](https://gamebanana.com/mods/572142) by [kaichume](https://gamebanana.com/members/3222316) (mod author), HoYoverse (original models)
 - [• ❥ golden night stelle (4 toggles)](https://gamebanana.com/mods/665995) by [kaichume](https://gamebanana.com/members/3222316) (mod author), [ajawhale](https://gamebanana.com/members/3670810) (ripped the models), Hotta Studio (outfit and long hair, from Tower of Fantasy), HoYoverse (the other assets)
@@ -115,6 +117,14 @@ or leave a comment on gachamod's GameBanana page.
 
 ## Honkai Impact 3rd
 
+- [elysia coloured eyelashes](https://gamebanana.com/mods/727340) by himephobia
+- [Green Tea Deer Youyun](https://gamebanana.com/mods/676670) by eliecho
+- [Cat Eared Elysia - Hi Love Elf](https://gamebanana.com/mods/628928) by RainEndings
+- [Elysia Wallpaper](https://gamebanana.com/mods/624387) by RainEndings
+- [Cecilia Alternate Universe](https://gamebanana.com/mods/604305) by King ArbiterW
+- [Anime HI3d, No UI even Subtitle!](https://gamebanana.com/mods/602403) by AiCat
+- [Mei with Horns & Ahoge (+ Dorm chibi)](https://gamebanana.com/mods/573902) by Astutes
+- [AE Fu Hua Spring Traveler](https://gamebanana.com/mods/523829) by King ArbiterW
 - [Dreamy Cutie - Chenxue](https://gamebanana.com/mods/638839) by [eliecho](https://gamebanana.com/members/4692531) (Texture and Dumping)
 
 ## Punishing: Gray Raven
@@ -148,6 +158,7 @@ or leave a comment on gachamod's GameBanana page.
 
 ## Neverness to Everness
 
+- [PORSCHE 911 GT3RS MANTHEY](https://gamebanana.com/mods/735448) by horiktia77
 - [Anya Forger](https://gamebanana.com/mods/677121) by [Nemix3D](https://gamebanana.com/members/1644436) (Modder), [o-dv89-o](https://www.deviantart.com/o-dv89-o/art/Spy-X-Family-Anya-School-1305064435) (original model)
 - [Aria As Haniel](https://gamebanana.com/mods/685300) by [MizukiForFun](https://gamebanana.com/members/4293787) (Modder)
 - [Bocchi The Rock](https://gamebanana.com/mods/750272) by [Nemix3D](https://gamebanana.com/members/1644436) (Modder)

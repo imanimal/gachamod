@@ -21,6 +21,7 @@ a list when a capture failed or a card's title or line touches the app's picture
 | `render.mjs` | takes the pictures of the cards and makes the contact sheets |
 | `covers.mjs`, `covers.js`, `covers-app.mjs` | the covers, first picture of each GameBanana page, in several editions. `node docs/brand/covers.mjs use g` puts the one in use into the galleries. Again after `render.mjs`, which still draws older covers |
 | `capture.mjs` | takes the pictures of the app from the browser demo, into `captures/` (not in git) |
+| `gifs.mjs` | the GameBanana GIFs (`<game>-motion.gif`, `<game>-skins.gif`), recorded from the demo on port 1453 |
 | `mods.mjs`, `mods.json` | the GameBanana mods the pictures may show, picked by eye |
 | `shown.mjs` | asks the page whose mods are on screen when a picture is taken, and keeps the answer in `shown.json` next to the pictures. This folder's `shown.json` is for the banner here, `out/` and `site/public/og.png` |
 | `credits.mjs` | makes the credits from those lists: `credits.json`, `credits.md` (linked in the README), `credits-site.json` and `MODS` in both `posts.html`. `--check` only looks, and `render.mjs` runs that after every retake |

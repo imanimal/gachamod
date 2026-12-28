@@ -24,6 +24,11 @@ const DEMO = process.env.DEMO || "http://localhost:1451/";
 const OUT = LANG === "en" ? join(HERE, "captures") : join(HERE, "captures", LANG);
 const KEPT = JSON.parse(readFileSync(join(HERE, "mods.json"), "utf8"));
 const QUALITY = 92;
+/** Mods that have credit already (credits.mjs): the newer cards pick from these where a game has enough of them. */
+const CREDITED = new Set(JSON.parse(readFileSync(join(HERE, "credits.json"), "utf8")).mods.map((m) => m.id));
+/** Their pages say no to reuse, or to ask first: ASK in site/scripts/demo.mjs. */
+const ASK = new Set(JSON.parse(readFileSync(join(HERE, "../../site/scripts/demo.mjs"), "utf8").match(/^const ASK = (\[[^\]]*\]);/m)[1]));
+const credited = (game) => { const free = (KEPT[game.id] ?? []).filter((m) => !ASK.has(m._idRow)), some = free.filter((m) => CREDITED.has(m._idRow)); return some.length >= 6 ? some : free; };
 
 /** A game's setup in the demo. `library`: the mods installed, by GameBanana id (negative: off), in the order the demo
  *  keeps them. The first two clash in Conflicts and the sixth to ninth are the broken ones in Fixes. `who`: the
@@ -83,11 +88,11 @@ const has = (game, m) => Number(game.library.some((id) => Math.abs(id) === m._id
 
 /** Runs before the app: GameBanana's lists answer with the kept mods only, Vite's reload socket stays shut (it would
  *  restart the page when somebody saves a file), and toasts never show. */
-const before = (game, seed) => `(() => {
+const before = (game, seed, mods = KEPT[game.id] ?? []) => `(() => {
   if (!location.href.startsWith(${JSON.stringify(DEMO)})) return;
   for (const [k, v] of Object.entries(${JSON.stringify(seed)})) localStorage.setItem(k, v);
   // the ones not installed first, so Browse starts with mods to get
-  const kept = ${JSON.stringify([...(KEPT[game.id] ?? [])].sort((a, b) => has(game, a) - has(game, b)))};
+  const kept = ${JSON.stringify([...mods].sort((a, b) => has(game, a) - has(game, b)))};
   const Socket = window.WebSocket;
   window.WebSocket = function (url, protocols) {
     return String(protocols).includes("vite") ? Object.assign(new EventTarget(), { readyState: 0, send() {}, close() {} }) : new Socket(url, protocols);
@@ -272,8 +277,31 @@ const toggles = (game) => `(async () => { ${APP}
 
 const SMALL = { scale: 2.5, seed: { "gm.side.collapsed": "1" } };
 
+/** Three downloads, the first moved to another of GameBanana's servers, in the app's own words for it
+ *  (crates/gacha-core/src/download.rs). */
+const moving = (game) => `(async () => { ${APP}
+  const list = ${JSON.stringify(credited(game).filter((x) => !has(game, x)).slice(0, 3))};
+  const items = list.map((m, i) => ({ id: i + 1, req: { game: ${JSON.stringify(game.id)}, gbModId: m._idRow, fileId: 1 + i, url: "", fileName: "mod.zip", size: [48e6, 22e6, 36e6][i], thumb: m._aPreviewMedia._aImages[0]._sBaseUrl + "/" + (m._aPreviewMedia._aImages[0]._sFile220 ?? m._aPreviewMedia._aImages[0]._sFile), alternates: [],
+    meta: { name: m._sName, character: null, category: null, version: null, previewUrl: null, nsfw: false, source: { site: "gamebanana", modId: m._idRow, fileId: 1 + i, url: m._sProfileUrl, submitter: m._aSubmitter._sName, fileName: "mod.zip", remoteUpdated: null } } },
+    addedAt: 0, finishedAt: null, state: i ? "waiting" : "downloading", received: i ? 0 : 31e6, total: i ? null : 48e6, ...(i ? {} : { progress: { step: "Moved to another GameBanana server, the last one sent 412 KB/s" } }) }));
+  T.demoEmit("queue", { items, summary: { running: 1, waiting: 2, needsChoice: 0, done: 0, failed: 0 } });
+  return true; })()`;
+
+/** ReShade on, and OptiScaler where the game takes it (crates/gacha-core/src/reshade.rs). `listed`: XXMI has the line. */
+const graphics = (game) => `(async () => { ${APP}
+  for (const k of ["reshade", "listed", "optiscaler"]) demoDb.settings.set(${JSON.stringify(game.id)} + "." + k, "1");
+  return true; })()`;
+
+/** Storage counts every game's mods: only this game's, whose pictures are picked. */
+const alone = (game) => `(async () => { ${APP}
+  for (const k of [...demoDb.mods.keys()]) if (k !== ${JSON.stringify(game.id)}) demoDb.mods.set(k, []);
+  return true; })()`;
+
 /** Browse with only mods to get in its first two rows, for the games with few picked mods. */
 const TO_GET = { sp: [758581, 758463, 761882, 760760, 761445, 757630], nte: [750647, 677121, 735448, 675288, 680590, 740826] };
+
+/** A short library for For you, in the games with few picked mods, so there's more left to suggest. */
+const FEW = { sp: [760919, 758581], nte: [681278, 685158], hi3: [628928, 523829] };
 
 /** What each picture shows, the games it is taken in, its window (page pixels; saved at \`scale\` times that), how to get
  *  there and the parts of it worth cropping to, by selector, whose places go into index.json. */
@@ -328,6 +356,18 @@ const SHOTS = [
   { name: "card-profiles", shows: "Profiles, small window", ...SMALL, size: [760, 600], go: { view: "profiles" }, boxes: { grid: ".profile-grid", card: ".profile-card" } },
   { name: "card-look", shows: "Mods in the game's own look, with the sidebar", games: PAK, size: [900, 640], scale: 2.5, seed: { "gm.side.collapsed": "0" }, go: { view: "library", tab: "all" } },
   { name: "card-look-light", shows: "The same in light", games: PAK, size: [900, 640], scale: 2.5, seed: (g) => ({ "gm.side.collapsed": "0", "gm.schemeMode": "light", [`gm.scheme.${g.id}`]: "light" }), go: { view: "library", tab: "all" } },
+  { name: "card-storage", shows: "Settings: storage, small window", games: ["zzz", "gi", "hsr", "ww", "hi3", "ef", "nte", "sp"], ...SMALL, size: [1040, 800], ready: alone, go: { view: "settings", section: "disk" },
+    boxes: { disk: "#disk", head: "#disk .st-head", rows: "#disk .st-rows" }, after: async (page) => {
+      await page.until(`document.querySelector("#disk [role=radiogroup]") && !document.querySelector(".st-wait")`, 30000);
+      // its suggestions put away, so the bars come right under the total
+      for (let n = 0; n < 8; n++) { if (!await page.js(`(() => { const b = document.querySelector('#disk button[title="Hide this suggestion"], #disk button[aria-label="Hide this suggestion"]'); b?.click(); return !!b; })()`)) break; await sleep(300); }
+      await page.js(js.top("Disk space")); } },
+  { name: "card-downloads", shows: "Downloads, small window: one moved to a faster server", games: ["zzz", "gi", "hsr", "ww", "hi3", "ef", "nte", "sp"], ...SMALL, size: [760, 600], go: { view: "downloads" }, boxes: { view: "main.view" },
+    after: (page, g) => page.js(moving(g)) },
+  { name: "card-foryou", shows: "For you: mods picked from the library, small window", games: ["zzz", "gi", "hsr", "ww", "hi3", "ef", "nte", "sp"], library: FEW, credited: true, ...SMALL, size: [860, 760], go: { view: "browse", tab: "foryou" }, boxes: { grid: ".gb-grid" },
+    after: (page) => page.until(`document.querySelector(".gb-card:not(.skel) img")`, 30000) },
+  { name: "card-reshade", shows: "Settings: ReShade, small window", games: ["zzz", "gi", "hsr", "ww", "hi3", "ef", "nte", "sp"], ...SMALL, size: (g) => [960, g.pak ? 1500 : 900], ready: graphics, go: { view: "settings", section: "reshade" },
+    boxes: (g) => ({ panel: "#reshade", ...(g.pak ? { opti: "#optiscaler" } : {}) }), after: (page) => page.until(`document.querySelector("#set-reshade-preset")`, 15000) },
   { name: "card-keys", shows: "The key list over the game, tall window", games: ["gi", "zzz"], hash: "#overlay", size: [960, 900], scale: 2.5, boxes: { group: ".ov-tp", who: ".ov-tp .ov-kmod-h" },
     after: async (page) => { await page.js(js.press(["Keys"], ".ov-top")); await sleep(500); } },
 ];
@@ -351,7 +391,7 @@ async function start(page, game, shot) {
   const seed = { "gm.game": game.id, "gm.view": "downloads", "gm.intro": "0", "gm.tour": "done", "gm.lang": LANG, "gm.side.collapsed": "0", [`gm.lib.${game.id}`]: '{"sort":"character"}',
     [`overlay.recent.${game.id}`]: JSON.stringify([game.who]), ...(game.scenario ? { "gm.demo.scenario": JSON.stringify(game.scenario) } : {}), ...(typeof shot.seed === "function" ? shot.seed(game) : shot.seed) };
   if (page.script) await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: page.script });
-  page.script = (await page.send("Page.addScriptToEvaluateOnNewDocument", { source: watching(KEPT[game.id] ?? []) + before(game, seed) })).identifier;
+  page.script = (await page.send("Page.addScriptToEvaluateOnNewDocument", { source: watching(KEPT[game.id] ?? []) + before(game, seed, shot.credited ? credited(game) : undefined) })).identifier;
   await page.send("Page.navigate", { url: "about:blank" });
   await page.send("Page.navigate", { url: DEMO + (shot.hash ?? "") });
   if (!await page.until(`document.querySelector("#root > *") && !document.querySelector(".splash")`, 60000)) throw new Error("the app didn't start");
@@ -406,7 +446,7 @@ async function take(page, game, shot) {
   await page.js(`document.activeElement?.blur?.()`);
   if (shot.point) await point(page, ...shot.point);
   await sleep(300);
-  const boxes = await page.js(`Object.fromEntries(Object.entries(${JSON.stringify(shot.boxes ?? {})}).map(([k, s]) => { const r = document.querySelector(s)?.getBoundingClientRect(); return [k, r ? [r.x, r.y, r.width, r.height].map(Math.round) : null]; }))`);
+  const boxes = await page.js(`Object.fromEntries(Object.entries(${JSON.stringify((typeof shot.boxes === "function" ? shot.boxes(game) : shot.boxes) ?? {})}).map(([k, s]) => { const r = document.querySelector(s)?.getBoundingClientRect(); return [k, r ? [r.x, r.y, r.width, r.height].map(Math.round) : null]; }))`);
   const missing = Object.keys(boxes).filter((k) => !boxes[k]);
   if (missing.length) throw new Error(`no ${missing.join(" or ")} on the page`);
   const name = `${game.id}-${shot.name}.webp`, file = LANG === "en" ? name : `${LANG}/${name}`;
