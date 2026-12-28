@@ -141,7 +141,7 @@ const MODS = {
     [605291,"Comfy Castorice",["scopeophilia"]],
   ],
   zzz: [
-    [612616,"✦ Soldier 11 – Phantom",["Blenderboo"]],
+    [612616,"Soldier 11 – Phantom",["Blenderboo"]],
   ],
   ww: [
     [597973,"Changli - Cloak",["Quzmick","caverabbit"]],
@@ -172,12 +172,12 @@ const MODS = {
     [760760,"Gothic style starter mount",["gammersnl1"]],
     [759277,"Munin Café Knit",["DesirexX"]],
     [761715,"Zephyr Mount - Royal Damask",["Kinyco"]],
-    [758463,"漂泊者替换海基 | Male Rover over Hugin",["Malric Vale"]],
+    [758463,"Male Rover over Hugin",["Malric Vale"]],
   ],
   nte: [
     [685300,"Aria As Haniel",["MizukiForFun"]],
     [750272,"Bocchi The Rock",["Nemix3D"]],
-    [756873,"Lacrimosa_Christmas",["yexu.","也许"]],
+    [756873,"Lacrimosa_Christmas",["yexu.","Yexu"]],
     [675051,"Nanally Cute Clothes (Bear Edition)",["Leonaura"]],
     [674492,"Qiqi Sakiri",["mephy-kuns"]],
     [685158,"Satoru Gojo as Baicang",["Nemix3D"]],
@@ -378,7 +378,8 @@ const file = (g) => named(g, "file");
 
 // The order of the other languages. The first gets a row of its own, the rest share one. In the comments on 18 Silver Palace
 // pages (2026-12-24) 60 of 232 were Chinese and next to none in another of these languages.
-const ORDER = ["zh-CN", "zh-TW", "ja", "ko", "es", "pt-BR", "ru"];
+// GameBanana keeps Western letters only (tried 2026-12-27: the others are saved as "?", and codes for them are "Illegal HTML syntax").
+const ORDER = ["es", "pt-BR"];
 const langs = () => ORDER.map((code) => globalThis.GM_LANG?.[code]).filter(Boolean);
 
 /** One game's page: pieces of HTML and pictures ({ img, alt }) in order. */
