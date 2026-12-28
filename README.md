@@ -27,8 +27,8 @@ Free, for Windows 10 and 11 (Linux soon). Runs on XXMI, which gets installed for
 ## What it does
 
 - **Install in one click.** Browse GameBanana right in the app. Press Install and the mod's on.
-- **Swap skins mid-game.** Press F7 while you play, pick a skin, and your character's wearing it. I've only
-  tested it in Genshin and ZZZ, but it's on in every XXMI game.
+- **Swap skins mid-game.** Press F7 while you play, pick a skin, and your character's wearing it. I've tested
+  it in Genshin, ZZZ, NTE and Silver Palace. It's on in the other XXMI games too, but I haven't tried those yet.
 - **Your toggles stay put.** Set a mod up once, and everything's still like that next time you play.
 - **Fix mods after patches.** See which mods a patch broke, and fix the ones that can be fixed.
 - **Bring your mods over.** From JASM, XXMM, IMM and 28 more, in one click.
@@ -64,8 +64,8 @@ Works with a mouse, a keyboard or a controller, in English, 简体中文, 繁體
 | Silver Palace | None needed | Asks the first time | No fixes |
 | Punishing: Gray Raven, Persona 5: The Phantom X, Girls' Frontline 2, Identity V, Stella Sora, Action Taimanin | Their own 3DMigoto loader | No | No fixes |
 
-Swapping mid-game is on in every XXMI game, but has only been tested in Genshin and ZZZ. You can turn it off in Settings,
-In game. In Silver Palace and Neverness gachamod asks the first time you press Play.
+Swapping mid-game has been tested in Genshin, ZZZ, NTE and Silver Palace. It's on in Star Rail, WuWa, Endfield and HI3
+too, but untested there. You can turn it off in Settings, In game. In Silver Palace and Neverness gachamod asks the first time you press Play.
 
 ## Get started
 

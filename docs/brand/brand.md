@@ -151,8 +151,9 @@ The owner's list for the store pages (2026-12-24), in this order of weight. `doc
 
 ## True things to keep true
 
-- Swapping mid-game is on by default in every XXMI game. It was tested in Genshin and ZZZ, so don't write "tested" for the others. Silver Palace
-  asks at the first Play, since Silverium goes into the game. NTE asks the same way, for Anomaly.
+- Swapping mid-game is on by default in every XXMI game. Tested in the game: Genshin, ZZZ, NTE, Silver Palace. Say "not tested" for Star
+  Rail, WuWa, Endfield and HI3 wherever F7 is advertised. Silver Palace asks at the first Play, since Silverium goes into the
+  game. NTE asks the same way, for Anomaly.
 - Fixes cover the patches in `crates/gacha-core/data/fixes` (2026-12-22): ZZZ to 3.4, WuWa to 3.8, Star Rail to 3.4 and some
   characters to 4.6, Genshin to 7.2, Endfield to 1.6 (nobody has seen those in the game yet). Genshin's come from the table of Fix All
   Character Mods by SilentNightSound (gamebanana.com/tools/16433), credited with their name, that link and their Ko-fi (ko-fi.com/silentnightsound). Never write that somebody gave their OK. HI3, Silver Palace, NTE and the community games have no fixes. Say how far wherever a fix is promised for one
