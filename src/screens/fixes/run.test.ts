@@ -17,6 +17,11 @@ const fake = vi.hoisted(() => ({
 vi.mock("../../lib/api", () => ({
   errorText: (e: Error) => e.message, errorKind: () => "",
   backups: { restore: async (id: string) => { if (fake.held.has(id)) throw new Error("in use"); fake.log.push(`restore ${id}`); return { id: `${id}'` }; } },
+  modKeys: { rebindMany: async (_: string, id: string, moves: Array<{ target: { section: string }; binding: string }>) => {
+    if (fake.held.has(id)) throw new Error("in use");
+    fake.log.push(`keys ${id} ${moves.map((m) => `${m.target.section}=${m.binding}`)}`);
+    return { backup: { id: `k-${id}`, label: "x" }, note: null };
+  } },
   modtools: { ignoreConflicts: async (_: string, groups: string[][], on: boolean) => { fake.log.push(`conflicts ${JSON.stringify(groups)} ${on}`); } }, library: {},
 }));
 vi.mock("../../lib/fixes", () => ({
@@ -36,6 +41,7 @@ vi.mock("../../lib/holds", () => ({ holdsNow: () => ({}), holdMods: async (_: st
 vi.mock("../../lib/history", () => ({ linkToast: () => {}, worked: (p: unknown) => p, undo: async (e: { undo: () => Promise<unknown> }) => e.undo(), record: (op: (typeof fake.steps)[number], quiet?: boolean) => { fake.steps.push({ ...op, quiet }); return op; } }));
 vi.mock("../../lib/store", () => ({ emitApp: () => {} }));
 vi.mock("../../ui/toast", () => ({ toast: (text: string, bad?: boolean, a?: { label: string }, b?: { label: string; run: () => void }) => { fake.toasts.push({ text, bad, buttons: [a?.label, b?.label], press: b?.run as (() => void) | undefined }); return 1; } }));
+vi.mock("../../ui/KeyEditor", () => ({ keysChanged: () => {}, recordBackups: (label: string, taken: Array<{ backup: { id: string } }>, o?: { brief?: string }) => { fake.log.push(`one step: ${label} | ${o?.brief} | ${taken.map((x) => x.backup.id)}`); } }));
 vi.mock("../library/data", () => ({}));
 vi.mock("../library/actions", () => ({ keysOnlyOnScreen: async (_: string, list: Array<{ id: string }>, cant: string[]) => { fake.log.push(`gate ${list.map((m) => m.id)}, not ${cant}`); } }));
 vi.mock("../library/problemsPlace", () => ({ problemsPlace: () => undefined, openProblemOf: (id: string) => { fake.opened.push(id); } }));
@@ -55,7 +61,7 @@ vi.mock("./data", () => ({
   conflictList: { change: () => {} }, clashList: { read: async () => { fake.log.push("clashes"); } }, madeStore: { read: async () => {} }, noteRun: async (_: string, ids: string[]) => { fake.runs.push(ids); },
   ignoredClashesPref: { get: () => (fake.prefs.clashes ?? {}) as Record<string, string[]>, set: async (v: unknown) => { fake.prefs.clashes = v; } },
 }));
-const { fixCards, runAgain, gateKeys, ignoreCards, turnMade } = await import("./run");
+const { fixCards, runAgain, freeKeys, gateKeys, ignoreCards, turnMade } = await import("./run");
 const { stepNow } = await import("./steps");
 
 const never = () => false;
@@ -150,6 +156,25 @@ describe("Only while on screen", () => {
     const card = { type: "keys", mods: ["a", "b", "c"].map((id) => ({ modId: id, name: id, mod: { id } })), clashes: [{ label: "F6", keys: [key("a", true), key("b", false)] }, { label: "F7", keys: [key("a", true), key("b", false), key("c", true, true)] }] };
     await gateKeys("zzz", card as unknown as Parameters<typeof gateKeys>[1]);
     expect(fake.log).toEqual(["gate a, not B", "clashes"]);
+  });
+});
+
+describe("Use a free key", () => {
+  const key = (modId: string, section: string, label: string, to: string | null, moves = true) => ({ modId, name: modId.toUpperCase(), ini: "m.ini", section, field: "key", index: 0, label, moves, to, toLabel: to && to.replace("ctrl VK_", "Ctrl+") });
+  const card = { type: "keys", mods: [{ modId: "a", name: "A" }, { modId: "b", name: "B" }], clashes: [
+    { label: "J", fix: "key", keys: [key("a", "KeyTop", "J", null, false), key("b", "KeyHat", "J", "ctrl VK_F8")] },
+    { label: "K", fix: "key", keys: [key("a", "KeyLeg", "K", null, false), key("b", "KeyBow", "K", "ctrl VK_F9")] },
+    { label: "LB", fix: "key", keys: [key("a", "KeyPad", "LB", null, false), key("b", "KeyPad", "LB", null)] },
+  ] } as unknown as Parameters<typeof freeKeys>[1];
+  it("moves every key it found a free one for as one step, and leaves the first mod and what has none", async () => {
+    await freeKeys("zzz", card);
+    const said = "B: Ctrl+F8 instead of J and Ctrl+F9 instead of K";
+    expect(fake.log).toEqual(["keys b KeyHat=ctrl VK_F8,KeyBow=ctrl VK_F9", `one step: ${said} | ${said} | k-b`, "clashes"]);
+  });
+  it("says why nothing happened when the game holds the files", async () => {
+    fake.held.add("b");
+    await freeKeys("zzz", card);
+    expect([fake.log, fake.toasts.map((x) => x.text)]).toEqual([["clashes"], ["in use"]]);
   });
 });
 

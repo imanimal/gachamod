@@ -94,12 +94,20 @@ pub struct ModKeys {
     /// With "own": the author forgot some keys, and those can be made to wait as well.
     #[serde(default)]
     pub left: bool,
+    /// The files whose keys the check can still be given to.
+    #[serde(skip)]
+    pub can_wait: Vec<String>,
 }
 
 /// Which line to rebind.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KeyTarget { pub ini: String, pub section: String, pub field: String, pub index: u32 }
+
+/// A line and the key it gets.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyMove { pub target: KeyTarget, pub binding: String }
 
 /// A key line on the number pad, with the key proposed for it. `to` is None when no key is free.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -164,16 +172,25 @@ pub struct ClashKey {
     /// What the key does in that mod ("Jacket").
     pub what: String,
     pub on_screen: bool,
-    /// The automatic "only while on screen" fix can be made for this mod.
+    /// The automatic "only while on screen" fix can be made for this line.
     pub fixable: bool,
+    /// This one has to take another key to end the clash. The others keep theirs.
+    #[serde(default)]
+    pub moves: bool,
+    /// The free key for it, written as a binding, and how it reads. None when no key is free.
+    #[serde(default)]
+    pub to: Option<String>,
+    #[serde(default)]
+    pub to_label: Option<String>,
 }
 
 /// A key that two or more enabled mods bind and that can fire in both at once. `keys`: only the lines at fault, which work at any
 /// time or share the key with another mod of the same character. `others`: the mods that use the key too and do wait until
-/// they are on screen, so nothing is wrong with them.
+/// they are on screen, so nothing is wrong with them. `fix`: what ends it. "check": they are never on screen together, so waiting
+/// until they are is enough. "key": they can be, or one can't wait, so one needs another key.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct KeyClash { pub label: String, pub keys: Vec<ClashKey>, #[serde(default)] pub others: Vec<ClashMod> }
+pub struct KeyClash { pub label: String, pub keys: Vec<ClashKey>, #[serde(default)] pub others: Vec<ClashMod>, #[serde(default)] pub fix: String }
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClashMod { pub mod_id: String, pub name: String }
@@ -436,7 +453,18 @@ fn assign(line: &str) -> Option<(Option<String>, String, String)> {
     Some((ns, name.to_string(), v.to_string()))
 }
 
-fn is_one(v: &str) -> bool { v.parse::<f64>().is_ok_and(|n| n == 1.0) }
+/// The condition holds while the variable is 0 (`$active == 0`, `!$active`): the key works when the character is NOT there.
+fn wants_off(cond: &str, name: &str) -> bool {
+    let c = cond.to_lowercase();
+    c.match_indices(name).any(|(i, _)| {
+        let start = c[..i].rfind('$');
+        let whole = start.is_some_and(|s| c[s + 1..i].is_empty() || c[s + 1..i].ends_with('\\') && !c[s + 1..i].contains(' '));
+        let after = &c[i + name.len()..];
+        if !whole || after.starts_with(|x: char| x.is_ascii_alphanumeric() || x == '_') { return false; }
+        c[..start.unwrap_or(0)].trim_end().ends_with('!')
+            || after.trim_start().strip_prefix("==").is_some_and(|v| is_zero(v.trim_start().split(|x: char| !(x.is_ascii_digit() || x == '.')).next().unwrap_or_default()))
+    })
+}
 fn is_zero(v: &str) -> bool { v.parse::<f64>().is_ok_and(|n| n == 0.0) }
 
 /// The sections `start` picks and the command lists they run, directly or through other command lists.
@@ -455,12 +483,40 @@ fn reached(doc: &Doc, secs: &[Sec], start: impl Fn(&Sec) -> bool) -> HashSet<usi
     seen
 }
 
-/// Where an ini sets variables to 1 while drawing, and back to 0 each frame. `set` gets, per owning ini and variable,
-/// the sections of this ini that set it (none when this ini sets another's flag through `ns`, its namespaces).
-fn flag_sets(doc: &Doc, secs: &[Sec], di: usize, ns: &HashMap<String, usize>, set: &mut [HashMap<String, Vec<usize>>], reset: &mut [HashSet<String>]) {
-    // [Present] and what it runs happen once a frame; overrides and what they run happen when something is drawn
-    let present = reached(doc, secs, |s| s.lower == "present");
-    let drawn = reached(doc, secs, |s| is_override(&s.lower));
+/// `reached` over all inis of a mod: a command list can stand in another file, of the same namespace or named by it
+/// (`run = CommandList\Bird\Body`).
+fn reached_all(docs: &[IniDoc], secs: &[Vec<Sec>], ns: &HashMap<String, usize>, home: &[usize], start: impl Fn(&Sec) -> bool) -> Vec<HashSet<usize>> {
+    let mut by_name: HashMap<(usize, &str), Vec<(usize, usize)>> = HashMap::new();
+    for (di, l) in secs.iter().enumerate() { for (i, s) in l.iter().enumerate() { by_name.entry((home[di], s.lower.as_str())).or_default().push((di, i)); } }
+    let mut seen = vec![HashSet::new(); docs.len()];
+    let mut todo: Vec<(usize, usize)> = secs.iter().enumerate().flat_map(|(di, l)| l.iter().enumerate().filter(|(_, s)| start(s)).map(move |(i, _)| (di, i))).collect();
+    while let Some((di, i)) = todo.pop() {
+        if !seen[di].insert(i) { continue; }
+        for l in &docs[di].doc.lines[secs[di][i].head + 1..secs[di][i].end] {
+            let Some(run) = kv(l).filter(|(k, _)| k == "run").map(|(_, v)| v.to_lowercase()) else { continue };
+            let there = match run.strip_prefix("commandlist\\").and_then(|p| p.rsplit_once('\\')) {
+                Some((n, name)) => ns.get(n).and_then(|&o| by_name.get(&(o, format!("commandlist{name}").as_str())).cloned()),
+                None => by_name.get(&(home[di], run.as_str())).cloned(),
+            };
+            todo.extend(there.unwrap_or_default());
+        }
+    }
+    seen
+}
+
+/// The namespaces of a mod's inis, and which ini each one's variables belong to: files with the same namespace share them, so the
+/// first of those stands for all.
+fn scopes(docs: &[IniDoc], secs: &[Vec<Sec>]) -> (HashMap<String, usize>, Vec<usize>) {
+    let mut ns: HashMap<String, usize> = HashMap::new();
+    let home = docs.iter().zip(secs).enumerate().map(|(i, (d, s))| namespace_of(&d.doc, s).map_or(i, |n| *ns.entry(n.to_lowercase()).or_insert(i))).collect();
+    (ns, home)
+}
+
+/// Where an ini sets variables to 1 while drawing (or to 2 and counts down from there), and back to 0 each frame. `set` gets, per owning ini and variable,
+/// the sections of this ini that set it (none when this ini sets another's flag through `ns`, its namespaces). `di`: the ini its own
+/// variables belong to.
+/// `present`: [Present] and what it runs, once a frame. `drawn`: overrides and what they run, when something is drawn.
+fn flag_sets(doc: &Doc, secs: &[Sec], di: usize, ns: &HashMap<String, usize>, (present, drawn): (&HashSet<usize>, &HashSet<usize>), set: &mut [HashMap<String, Vec<usize>>], reset: &mut [HashSet<String>]) {
     for (si, s) in secs.iter().enumerate() {
         let in_present = present.contains(&si);
         let draws = !in_present && drawn.contains(&si);
@@ -468,9 +524,9 @@ fn flag_sets(doc: &Doc, secs: &[Sec], di: usize, ns: &HashMap<String, usize>, se
         for l in &doc.lines[s.head + 1..s.end] {
             let Some((n, name, v)) = assign(l) else { continue };
             let Some(owner) = (match &n { None => Some(di), Some(n) => ns.get(n).copied() }) else { continue };
-            if in_present && is_zero(&v) {
+            if in_present && (is_zero(&v) || v.contains('-') && var_refs(&v).iter().any(|r| r.1 == name)) {
                 reset[owner].insert(name);
-            } else if draws && is_one(&v) {
+            } else if draws && v.parse::<f64>().is_ok_and(|n| n > 0.0) {
                 let at = set[owner].entry(name).or_default();
                 if owner == di { at.push(si); }
             }
@@ -483,7 +539,7 @@ fn flag_sets(doc: &Doc, secs: &[Sec], di: usize, ns: &HashMap<String, usize>, se
 fn onscreen_vars(doc: &Doc, secs: &[Sec]) -> HashMap<String, Vec<usize>> {
     let mut set = vec![HashMap::new()];
     let mut reset = vec![HashSet::new()];
-    flag_sets(doc, secs, 0, &HashMap::new(), &mut set, &mut reset);
+    flag_sets(doc, secs, 0, &HashMap::new(), (&reached(doc, secs, |s| s.lower == "present"), &reached(doc, secs, |s| is_override(&s.lower))), &mut set, &mut reset);
     let mut set = set.pop().unwrap_or_default();
     set.retain(|k, v| !v.is_empty() && reset[0].contains(k));
     set
@@ -491,11 +547,39 @@ fn onscreen_vars(doc: &Doc, secs: &[Sec]) -> HashMap<String, Vec<usize>> {
 
 /// The on-screen variables of every ini of a mod, including flags one ini sets in another through its namespace
 /// (`$\LootBeacons\Master\chest_detected = 1`).
-fn onscreen_flags(docs: &[IniDoc], secs: &[Vec<Sec>], ns: &HashMap<String, usize>) -> Vec<HashSet<String>> {
+fn onscreen_flags(docs: &[IniDoc], secs: &[Vec<Sec>], ns: &HashMap<String, usize>, home: &[usize]) -> Vec<HashSet<String>> {
     let mut set = vec![HashMap::new(); docs.len()];
     let mut reset = vec![HashSet::new(); docs.len()];
-    for (di, d) in docs.iter().enumerate() { flag_sets(&d.doc, &secs[di], di, ns, &mut set, &mut reset); }
-    set.into_iter().zip(reset).map(|(s, r)| s.into_keys().filter(|k| r.contains(k)).collect()).collect()
+    // `post $active = $bodySeen`: a flag handed on once a frame says the same
+    let mut handed: Vec<((usize, String), (usize, String))> = Vec::new();
+    // declared as 0, and nothing in the mod ever sets it to more: a key that needs it never works
+    let mut never: Vec<(usize, String)> = Vec::new();
+    let mut raised: HashSet<(usize, String)> = HashSet::new();
+    let present = reached_all(docs, secs, ns, home, |s| s.lower == "present");
+    let drawn = reached_all(docs, secs, ns, home, |s| is_override(&s.lower));
+    for (di, d) in docs.iter().enumerate() {
+        flag_sets(&d.doc, &secs[di], home[di], ns, (&present[di], &drawn[di]), &mut set, &mut reset);
+        let owner = |n: &Option<String>| match n { None => Some(home[di]), Some(n) => ns.get(n).copied() };
+        for l in &d.doc.lines {
+            if let Some((n, name, _)) = assign(l).filter(|a| !is_zero(&a.2)) { raised.extend(owner(&n).map(|o| (o, name))); }
+            let words = l.to_lowercase();
+            let Some(rest) = words.trim().strip_prefix("global ").map(str::trim).and_then(|r| r.strip_prefix('$')) else { continue };
+            let (name, value) = rest.split_once('=').map_or((rest, "0"), |(n, v)| (n, v));
+            if is_zero(value.trim()) && (name.trim() == FLAG || says_drawn(name.trim())) { never.push((home[di], name.trim().to_string())); }
+        }
+        for &si in &present[di] {
+            for l in &d.doc.lines[secs[di][si].head + 1..secs[di][si].end] {
+                let Some((n, name, v)) = assign(l) else { continue };
+                if !v.trim().strip_prefix('$').is_some_and(|r| r.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'\\' | b'.'))) { continue; }
+                let Some((from_ns, from)) = var_refs(&v).pop() else { continue };
+                if let (Some(to), Some(at)) = (owner(&n), owner(&from_ns)) { handed.push(((to, name), (at, from))); }
+            }
+        }
+    }
+    let mut flags: Vec<HashSet<String>> = set.into_iter().zip(reset).map(|(s, r)| s.into_keys().filter(|k| r.contains(k)).collect()).collect();
+    for (o, name) in never { if !raised.contains(&(o, name.clone())) { flags[o].insert(name); } }
+    while let Some(((o, name), _)) = handed.iter().find(|((o, name), (at, from))| flags[*at].contains(from) && !flags[*o].contains(name)) { flags[*o].insert(name.clone()); }
+    flags
 }
 
 /// The ini's explicit `namespace =` (above the first section), when it has one.
@@ -621,9 +705,9 @@ struct Found { di: usize, si: usize, now: Option<String>, author: Option<String>
 fn analyse(docs: &[IniDoc]) -> Analysis {
     let mut a = Analysis { keys: Vec::new(), own: false, ours: false, ungated: BTreeMap::new(), draws: false };
     let secs: Vec<Vec<Sec>> = docs.iter().map(|d| sections(&d.doc)).collect();
-    let by_ns: HashMap<String, usize> = docs.iter().zip(&secs).enumerate()
-        .filter_map(|(i, (d, s))| namespace_of(&d.doc, s).map(|n| (n.to_lowercase(), i))).collect();
-    let flags = onscreen_flags(docs, &secs, &by_ns);
+    let (by_ns, home) = scopes(docs, &secs);
+    let owner = |di: usize, ns: &Option<String>| match ns { None => Some(home[di]), Some(n) => by_ns.get(n).copied() };
+    let flags = onscreen_flags(docs, &secs, &by_ns, &home);
     // variables something other than a key sets to a value other than 0
     let mut free: Vec<HashSet<String>> = vec![HashSet::new(); docs.len()];
     let mut found: Vec<Found> = Vec::new();
@@ -634,7 +718,7 @@ fn analyse(docs: &[IniDoc]) -> Analysis {
             if !is_key_section(&s.lower) {
                 if s.lower == "constants" { continue; }
                 for l in &doc.lines[s.head + 1..s.end] {
-                    if let Some((None, name, v)) = assign(l) { if !is_zero(&v) { free[di].insert(name); } }
+                    if let Some((ns, name, v)) = assign(l) { if !is_zero(&v) { if let Some(o) = owner(di, &ns) { free[o].insert(name); } } }
                 }
                 continue;
             }
@@ -645,13 +729,12 @@ fn analyse(docs: &[IniDoc]) -> Analysis {
             let author = now.as_deref().and_then(bare_condition);
             let (mut own, mut ours) = (false, false);
             for (ns, name) in now.as_deref().map(var_refs).unwrap_or_default() {
-                let owner = match &ns { None => Some(di), Some(n) => by_ns.get(n).copied() };
-                let Some(o) = owner else {
+                let Some(o) = owner(di, &ns) else {
                     // another mod's flag by name (a shared "active" helper): trust names that say so
                     if says_drawn(&name) { own = true; }
                     continue;
                 };
-                if !flags[o].contains(&name) { continue; }
+                if !flags[o].contains(&name) || now.as_deref().is_some_and(|c| wants_off(c, &name)) { continue; }
                 if name == FLAG { ours = true; } else { own = true; }
             }
             let sets = section_vars(doc, s).into_iter().map(|v| v.var.to_lowercase()).collect();
@@ -666,19 +749,19 @@ fn analyse(docs: &[IniDoc]) -> Analysis {
         for f in &found {
             for v in &f.sets {
                 if f.own || f.ours {
-                    let e = via.entry((f.di, v.clone())).or_default();
+                    let e = via.entry((home[f.di], v.clone())).or_default();
                     e.0 |= f.own;
                     e.1 |= f.ours;
                 } else {
-                    open.insert((f.di, v.clone()));
+                    open.insert((home[f.di], v.clone()));
                 }
             }
         }
         let mut changed = false;
         for f in found.iter_mut().filter(|f| !f.own && !f.ours) {
             for (ns, name) in f.now.as_deref().map(var_refs).unwrap_or_default() {
-                if ns.is_some() || free[f.di].contains(&name) { continue; }
-                let k = (f.di, name);
+                let Some(o) = owner(f.di, &ns).filter(|o| !free[*o].contains(&name)) else { continue };
+                let k = (o, name);
                 if open.contains(&k) { continue; }
                 if let Some(&(o, u)) = via.get(&k) { f.own |= o; f.ours |= u; changed = true; }
             }
@@ -751,7 +834,7 @@ fn entry_name(section: &str, vars: &[KeyVar]) -> String {
     }
 }
 
-fn state_of(a: &Analysis, docs: &[IniDoc]) -> (String, Option<String>) {
+fn state_of(a: &Analysis, can_wait: bool) -> (String, Option<String>) {
     if a.keys.is_empty() { return ("none".into(), None); }
     if a.ours && a.ungated.is_empty() { return ("on".into(), None); }
     if a.ours {
@@ -759,8 +842,7 @@ fn state_of(a: &Analysis, docs: &[IniDoc]) -> (String, Option<String>) {
     }
     if a.own { return ("own".into(), Some("This mod's toggles already turn off while the character isn't on screen".into())); }
     if !a.draws { return ("global".into(), Some("This mod doesn't draw a character, so the toggles work everywhere".into())); }
-    let plan = plan(docs, a, None, &Signs::default());
-    if plan.is_empty() {
+    if !can_wait {
         return ("cant".into(), Some("gachamod couldn't tell which part of the mod draws the character".into()));
     }
     ("off".into(), None)
@@ -768,10 +850,12 @@ fn state_of(a: &Analysis, docs: &[IniDoc]) -> (String, Option<String>) {
 
 fn read_keys(mod_id: &str, docs: &[IniDoc]) -> ModKeys {
     let a = analyse(docs);
-    let (state, note) = state_of(&a, docs);
-    let left = state == "own" && !a.ungated.is_empty() && plan(docs, &a, None, &Signs::default()).len() == a.ungated.len();
+    let ask = !a.ungated.is_empty() && !a.ours && (a.own || a.draws);
+    let can_wait: Vec<String> = if ask { plan(docs, &a, None, &Signs::default()).iter().map(|g| docs[g.keys_in].rel.clone()).collect() } else { Vec::new() };
+    let (state, note) = state_of(&a, !can_wait.is_empty());
+    let left = state == "own" && !a.ungated.is_empty() && can_wait.len() == a.ungated.len();
     ModKeys {
-        left,
+        left, can_wait,
         mod_id: mod_id.to_string(), inis: docs.iter().map(|d| d.rel.clone()).collect(),
         changed: a.keys.iter().any(|k| k.lines.iter().any(|l| l.off || l.original.is_some())),
         keys: a.keys, on_screen: state, on_screen_note: note,
@@ -1217,8 +1301,14 @@ fn plan(docs: &[IniDoc], a: &Analysis, draw: Option<&[DrawRef]>, signs: &Signs) 
             .filter_map(|r| secs[i].iter().position(|s| s.name.eq_ignore_ascii_case(&r.section) && is_override(&s.lower))).collect(),
         None => draw_sections(&d.doc, &secs[i], signs),
     }).collect();
-    let mut out = Vec::new();
+    let mut out: Vec<Gate> = Vec::new();
+    // files with one namespace share the flag, so only one of them declares it
+    let home = scopes(docs, &secs).1;
     for &k in a.ungated.keys() {
+        if let Some(j) = out.iter().map(|g| g.owner).find(|&j| home[j] == home[k]) {
+            out.push(Gate { keys_in: k, owner: j, flag_ref: format!("${FLAG}"), sections: draws[j].clone() });
+            continue;
+        }
         if !draws[k].is_empty() {
             out.push(Gate { keys_in: k, owner: k, flag_ref: format!("${FLAG}"), sections: draws[k].clone() });
             continue;
@@ -1416,6 +1506,20 @@ pub fn rebind(db: &Db, game: &str, id: &str, target: &KeyTarget, binding: &str) 
     finish(db, game, &m, &mut docs, &format!("Changed {old} to {new} in {}", m.name), note)
 }
 
+/// Give lines of a mod the keys found for them, with one backup.
+pub fn rebind_many(db: &Db, game: &str, id: &str, moves: &[KeyMove]) -> Result<KeyEdit> {
+    let m = mod_of(db, game, id)?;
+    let mut docs = load(Path::new(&m.path));
+    let mut said: Vec<(String, String)> = Vec::new();
+    for k in moves {
+        let d = doc_for(&mut docs, &k.target.ini)?;
+        let r = rebind_doc(&mut d.doc, &d.rel, &k.target, &k.binding)?;
+        if !said.contains(&r) { said.push(r); }
+    }
+    let label = match &said[..] { [(old, new)] => format!("Changed {old} to {new} in {}", m.name), _ => format!("Changed {} keys in {}", said.len(), m.name) };
+    finish(db, game, &m, &mut docs, &label, None)
+}
+
 /// What else the new key does, a sentence each: the mod's other toggles on it and gachamod's own keys ("Ctrl+Alt+J
 /// also changes Jacket"). The change still goes through; this is said with it.
 fn clash_note(db: &Db, game: &str, before: &ModKeys, t: &KeyTarget, binding: &str, label: &str) -> Option<String> {
@@ -1493,28 +1597,38 @@ fn taken_keys(db: &Db, game: &str, m: &ModEntry, docs: &[IniDoc], moving: &[(Str
         let k = keys_in(&o.id, Path::new(&o.path));
         taken.extend(k.keys.iter().flat_map(|e| &e.lines).filter(|l| !l.off).filter_map(|l| combo(&l.value)));
     }
-    let menu = crate::live::menu_settings(db, game);
-    taken.extend(menu.binds.values().flatten().filter_map(|b| combo(b)));
-    let mut ours = crate::hotkeys::combos(db).unwrap_or_default();
-    ours.extend([menu.key, crate::keylist::settings(db, game).key, crate::devtools::reload_key(db, game).name]);
-    taken.extend(ours.iter().filter_map(|k| combo(&crate::hotkeys::migoto_form(k))));
+    taken.extend(own_keys(db, game));
     Ok(taken)
 }
 
-/// Give each number pad line a free function key, handed out in the pad's order: F8, F9, F11 and F7 with Ctrl, then
-/// Shift, then Alt, then F8, F9 and F11 alone. Never a digit: the games read it with Alt or Ctrl held too (party
-/// members, skills), so one press would do both. F1 to F5 are left to the games, F6, F10 and F12 to the loaders, and
-/// Alt+F9 records in NVIDIA's app. Lines on the same key get the same new one.
+/// gachamod's own keys and the reload key.
+fn own_keys(db: &Db, game: &str) -> Vec<Combo> {
+    let menu = crate::live::menu_settings(db, game);
+    let mut out: Vec<Combo> = menu.binds.values().flatten().filter_map(|b| combo(b)).collect();
+    let mut ours = crate::hotkeys::combos(db).unwrap_or_default();
+    ours.extend([menu.key, crate::keylist::settings(db, game).key, crate::devtools::reload_key(db, game).name]);
+    out.extend(ours.iter().filter_map(|k| combo(&crate::hotkeys::migoto_form(k))));
+    out
+}
+
+/// The keys handed out, as what is held and the key: F8, F9, F11 and F7 with Ctrl, then Shift, then Alt, then F8, F9 and F11
+/// alone. Never a digit: the games read it with Alt or Ctrl held too (party members, skills), so one press would do both.
+/// F1 to F5 are left to the games, F6, F10 and F12 to the loaders, and Alt+F9 records in NVIDIA's app.
+fn spare_keys() -> Vec<(&'static str, &'static str)> {
+    ["ctrl", "shift", "alt"].into_iter()
+        .flat_map(|m| ["VK_F8", "VK_F9", "VK_F11", "VK_F7"].map(|f| (m, f)))
+        .filter(|k| *k != ("alt", "VK_F9"))
+        .chain(["VK_F8", "VK_F9", "VK_F11"].map(|f| ("", f))).collect()
+}
+
+/// Give each number pad line a free key, handed out in the pad's order. Lines on the same key get the same new one.
 fn propose(lines: &mut [(String, PadLine)], mut taken: Vec<Combo>) {
     let mut order: Vec<usize> = (0..lines.len()).collect();
     order.sort_by_key(|&i| (lines[i].1.code, lines[i].1.held.len()));
     let same = |a: &PadLine, b: &PadLine| a.code == b.code && combo(&line_value(&a.line.raw)) == combo(&line_value(&b.line.raw));
     let mut heads: Vec<usize> = Vec::new();
     for &i in &order { if !heads.iter().any(|&h| same(&lines[h].1, &lines[i].1)) { heads.push(i); } }
-    let keys: Vec<(&str, &str)> = ["ctrl", "shift", "alt"].into_iter()
-        .flat_map(|m| ["VK_F8", "VK_F9", "VK_F11", "VK_F7"].map(|f| (m, f)))
-        .filter(|k| *k != ("alt", "VK_F9"))
-        .chain(["VK_F8", "VK_F9", "VK_F11"].map(|f| ("", f))).collect();
+    let keys = spare_keys();
     let mut next = 0;
     for &h in &heads {
         let p = &lines[h].1;
@@ -1814,7 +1928,38 @@ struct ClashLine { key: ClashKey, combo: Combo }
 /// are for the same character (so both can be on screen at once).
 pub fn clashes(db: &Db, game: &str) -> Result<Vec<KeyClash>> {
     let mods = match crate::library::list(db, game) { Ok(l) => l, Err(Error::Todo(_)) => Vec::new(), Err(e) => return Err(e) };
-    Ok(find_clashes(&mods))
+    let lines = clash_lines(&mods);
+    let mut found = find_clashes(&mods, &lines);
+    if found.iter().any(|c| c.keys.iter().any(|k| k.moves)) { give_keys(db, game, &mods, &lines, &mut found); }
+    Ok(found)
+}
+
+/// Find a free key for every line that has to move. A line on a controller, or with no key left, gets none.
+fn give_keys(db: &Db, game: &str, mods: &[ModEntry], lines: &[ClashLine], found: &mut [KeyClash]) {
+    let mut taken: Vec<Combo> = lines.iter().map(|l| l.combo.clone()).collect();
+    for m in mods.iter().filter(|m| !m.enabled && m.loaded() && m.has_keys && Path::new(&m.path).is_dir()) {
+        taken.extend(keys_in(&m.id, Path::new(&m.path)).keys.iter().flat_map(|e| &e.lines).filter(|l| !l.off).filter_map(|l| combo(&l.value)));
+    }
+    taken.extend(own_keys(db, game));
+    let spare = spare_keys();
+    // the same key in several files of a mod stays one key
+    let mut given: Vec<(String, Combo, String)> = Vec::new();
+    for k in found.iter_mut().flat_map(|c| &mut c.keys).filter(|k| k.moves && !is_pad_binding(&k.value)) {
+        let Some(was) = combo(&k.value) else { continue };
+        let to = given.iter().find(|(id, c, _)| *id == k.mod_id && *c == was).map(|g| g.2.clone()).or_else(|| {
+            let held: Vec<&str> = MODS.iter().copied().filter(|m| k.value.split_whitespace().any(|t| t.eq_ignore_ascii_case(m))).collect();
+            let (value, c) = spare.iter().filter(|(add, _)| !add.is_empty() || held.is_empty()).find_map(|(add, key)| {
+                let value = moved_value(&k.value, &held, add, key)?;
+                let c = combo(&value)?;
+                (!taken.iter().any(|t| overlap(t, &c))).then_some((value, c))
+            })?;
+            taken.push(c);
+            given.push((k.mod_id.clone(), was, value.clone()));
+            Some(value)
+        });
+        k.to_label = to.as_deref().map(ini::binding_label);
+        k.to = to;
+    }
 }
 
 /// Mods that are on and react to `key` (written like a hotkey, "F7" or "Ctrl+Alt+M"), by name: they fire too when the
@@ -1838,68 +1983,93 @@ fn on_key(mods: &[ModEntry], want: &Combo) -> Vec<String> {
     out
 }
 
-fn find_clashes(mods: &[ModEntry]) -> Vec<KeyClash> {
+/// Every key line of the mods that are on.
+fn clash_lines(mods: &[ModEntry]) -> Vec<ClashLine> {
     let mut lines: Vec<ClashLine> = Vec::new();
     let on: Vec<&ModEntry> = mods.iter().filter(|m| m.enabled && m.has_keys).collect();
     for m in crate::progress::each(on) {
         let dir = Path::new(&m.path);
         if !dir.is_dir() { continue; }
         let k = keys_in(&m.id, dir);
-        let fixable = k.on_screen == "off" || k.left;
+        let takes = k.on_screen == "off" || k.left;
         for e in k.keys.iter().filter(|e| !e.off) {
             for l in e.lines.iter().filter(|l| !l.off) {
                 let Some(c) = combo(&l.value) else { continue };
                 lines.push(ClashLine { combo: c, key: ClashKey {
                     mod_id: m.id.clone(), name: m.name.clone(), character: m.character.clone(), ini: e.ini.clone(),
                     section: e.section.clone(), field: l.field.clone(), index: l.index, value: l.value.clone(), label: l.label.clone(),
-                    what: e.name.clone(), on_screen: e.on_screen, fixable,
+                    what: e.name.clone(), on_screen: e.on_screen, fixable: takes && k.can_wait.contains(&e.ini), ..Default::default()
                 }});
             }
         }
     }
+    lines
+}
+
+/// Every two lines that clash are sorted by what ends it, and each clash has one way out: the check, or another key.
+fn find_clashes(mods: &[ModEntry], lines: &[ClashLine]) -> Vec<KeyClash> {
     let of = |id: &str| mods.iter().find(|m| m.id == id);
     // two looks of a character are never on screen at once, like two characters
     let apart: std::cell::RefCell<HashMap<(String, String), bool>> = Default::default();
     let apart = |a: &ClashKey, b: &ClashKey| *apart.borrow_mut().entry((a.mod_id.clone(), b.mod_id.clone())).or_insert_with(|| of(&a.mod_id).zip(of(&b.mod_id)).is_some_and(|(x, y)| crate::library::never_together(x, y)));
-    let same_char = |a: &ClashKey, b: &ClashKey| match (&a.character, &b.character) { (Some(x), Some(y)) => x.eq_ignore_ascii_case(y) && !apart(a, b), _ => false };
-    // union-find over lines that clash for real
-    let mut parent: Vec<usize> = (0..lines.len()).collect();
-    fn root(p: &mut [usize], mut i: usize) -> usize { while p[i] != i { p[i] = p[p[i]]; i = p[i]; } i }
+    let meshes: std::cell::RefCell<HashMap<String, HashSet<String>>> = Default::default();
+    let mesh = |id: &str| meshes.borrow_mut().entry(id.to_string()).or_insert_with(|| of(id).map(|m| ini::quick_facts(Path::new(&m.path)).draws.into_iter().map(|d| d.0).collect()).unwrap_or_default()).clone();
+    let same_char = |a: &ClashKey, b: &ClashKey| match (&a.character, &b.character) {
+        (Some(x), Some(y)) => crate::aliases::norm(x) == crate::aliases::norm(y) && !apart(a, b),
+        // nobody knows who one of them is for: drawing the same mesh says it's the same character
+        _ => !mesh(&a.mod_id).is_disjoint(&mesh(&b.mod_id)),
+    };
+    let waits = |k: &ClashKey| k.on_screen || k.fixable;
     let mut by_keys: HashMap<&[String], Vec<usize>> = HashMap::new();
     for (i, l) in lines.iter().enumerate() { by_keys.entry(&l.combo.keys).or_default().push(i); }
-    let mut real: HashSet<usize> = HashSet::new();
+    // two lines, whether both are for one character, and whether the check ends it
+    let mut all: Vec<(usize, usize, bool, bool)> = Vec::new();
     for group in by_keys.values() {
         for (n, &i) in group.iter().enumerate() {
             for &j in &group[n + 1..] {
                 let (a, b) = (&lines[i], &lines[j]);
                 if a.key.mod_id == b.key.mod_id || !overlap(&a.combo, &b.combo) { continue; }
-                if a.key.on_screen && b.key.on_screen && !same_char(&a.key, &b.key) { continue; }
-                real.insert(i);
-                real.insert(j);
-                let (ri, rj) = (root(&mut parent, i), root(&mut parent, j));
-                if ri != rj { parent[ri] = rj; }
+                let same = same_char(&a.key, &b.key);
+                if a.key.on_screen && b.key.on_screen && !same { continue; }
+                all.push((i, j, same, !same && waits(&a.key) && waits(&b.key)));
             }
         }
     }
-    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    let mut ids: Vec<usize> = real.into_iter().collect();
-    ids.sort_unstable();
-    for i in ids { let r = root(&mut parent, i); groups.entry(r).or_default().push(i); }
-    let mut out: Vec<KeyClash> = groups.into_values().map(|idx| {
-        let at_fault = |i: usize| {
-            let a = &lines[i];
-            !a.key.on_screen || idx.iter().any(|&j| { let b = &lines[j]; b.key.on_screen && a.key.mod_id != b.key.mod_id && same_char(&a.key, &b.key) && overlap(&a.combo, &b.combo) })
-        };
-        let (bad, fine): (Vec<usize>, Vec<usize>) = idx.iter().partition(|&&i| at_fault(i));
-        let keys: Vec<ClashKey> = bad.iter().map(|&i| lines[i].key.clone()).collect();
-        let mut others: Vec<ClashMod> = Vec::new();
-        for k in fine.iter().map(|&i| &lines[i].key) {
-            if keys.iter().any(|x| x.mod_id == k.mod_id) || others.iter().any(|o| o.mod_id == k.mod_id) { continue; }
-            others.push(ClashMod { mod_id: k.mod_id.clone(), name: k.name.clone() });
+    fn root(p: &mut [usize], mut i: usize) -> usize { while p[i] != i { p[i] = p[p[i]]; i = p[i]; } i }
+    let mut out: Vec<KeyClash> = Vec::new();
+    for check in [true, false] {
+        let pairs: Vec<(usize, usize, bool)> = all.iter().filter(|p| p.3 == check).map(|p| (p.0, p.1, p.2)).collect();
+        // union-find over them
+        let mut parent: Vec<usize> = (0..lines.len()).collect();
+        for &(i, j, _) in &pairs {
+            let (ri, rj) = (root(&mut parent, i), root(&mut parent, j));
+            if ri != rj { parent[ri] = rj; }
         }
-        KeyClash { label: keys[0].label.clone(), keys, others }
-    }).collect();
-    out.sort_by(|a, b| b.keys.len().cmp(&a.keys.len()).then_with(|| a.label.cmp(&b.label)));
+        let mut ids: Vec<usize> = pairs.iter().flat_map(|p| [p.0, p.1]).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for i in ids { let r = root(&mut parent, i); groups.entry(r).or_default().push(i); }
+        for idx in groups.into_values() {
+            let at_fault = |i: usize| if check { !lines[i].key.on_screen } else { !waits(&lines[i].key) || pairs.iter().any(|p| p.2 && (p.0 == i || p.1 == i)) };
+            let (bad, fine): (Vec<usize>, Vec<usize>) = idx.iter().partition(|&&i| at_fault(i));
+            // the first one keeps its key, and so does everybody who isn't at fault
+            let mut kept = fine.clone();
+            let mut keys: Vec<ClashKey> = Vec::new();
+            for &i in &bad {
+                let moves = !check && pairs.iter().any(|p| (p.0 == i && kept.contains(&p.1)) || (p.1 == i && kept.contains(&p.0)));
+                if !moves { kept.push(i); }
+                keys.push(ClashKey { moves, ..lines[i].key.clone() });
+            }
+            let mut others: Vec<ClashMod> = Vec::new();
+            for k in fine.iter().map(|&i| &lines[i].key) {
+                if keys.iter().any(|x| x.mod_id == k.mod_id) || others.iter().any(|o| o.mod_id == k.mod_id) { continue; }
+                others.push(ClashMod { mod_id: k.mod_id.clone(), name: k.name.clone() });
+            }
+            out.push(KeyClash { label: keys[0].label.clone(), keys, others, fix: if check { "check" } else { "key" }.into() });
+        }
+    }
+    out.sort_by(|a, b| b.keys.len().cmp(&a.keys.len()).then_with(|| a.label.cmp(&b.label)).then_with(|| a.fix.cmp(&b.fix)));
     out
 }
 

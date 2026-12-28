@@ -441,12 +441,19 @@ export interface OnScreenMod { modId: string; name: string; character: string | 
 export interface ClashKey {
   modId: string; name: string; character: string | null; ini: string; section: string; field: string; index: number;
   value: string; label: string; what: string; onScreen: boolean;
-  /** The automatic "only while on screen" fix can be made for this mod. */
+  /** The automatic "only while on screen" fix can be made for this line. */
   fixable: boolean;
+  /** This one has to take another key to end the clash. The others keep theirs. */
+  moves: boolean;
+  /** The free key for it, as a binding, and how it reads; null when no key is free. */
+  to: string | null; toLabel: string | null;
 }
 /** `keys`: only the lines at fault, which work at any time or share the key with another mod of the same character. `others`: mods that
- *  use the key too and wait until they're on screen, so nothing is wrong with them. */
-export interface KeyClash { label: string; keys: ClashKey[]; others: Array<{ modId: string; name: string }> }
+ *  use the key too and wait until they're on screen, so nothing is wrong with them. `fix`: what ends it. "check": they are never on
+ *  screen together, so waiting until they are is enough. "key": they can be, or one can't wait, so one needs another key. */
+export interface KeyClash { label: string; keys: ClashKey[]; others: Array<{ modId: string; name: string }>; fix: "check" | "key" }
+/** A line and the key it gets. */
+export interface KeyMove { target: KeyTarget; binding: string }
 export interface SectionOutline { section: string; lines: string[] }
 export interface IniOutline { ini: string; namespace: string | null; keys: string[]; sections: SectionOutline[] }
 
@@ -457,6 +464,8 @@ export const modKeys = {
   list: (game: GameId, id: string) => call<ModKeys>("keys_list", { game, id }),
   /** `binding`: held modifiers then keys, like "ctrl VK_F6" or "XB_LEFT_SHOULDER XB_A". */
   rebind: (game: GameId, id: string, target: KeyTarget, binding: string) => call<KeyEdit>("keys_rebind", { game, id, target, binding }),
+  /** Several lines of a mod at once, with one backup. */
+  rebindMany: (game: GameId, id: string, moves: KeyMove[]) => call<KeyEdit>("keys_rebind_many", { game, id, moves }),
   numpad: (game: GameId, id: string) => call<NumpadMove[]>("keys_numpad", { game, id }),
   /** Move every number pad line that has a free key, with one backup. */
   numpadMove: (game: GameId, id: string) => call<KeyEdit>("keys_numpad_move", { game, id }),

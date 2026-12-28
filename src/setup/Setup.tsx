@@ -51,7 +51,7 @@ function cmp(a: string, b: string): number {
 
 /** GitHub's Latest release, looked up when setup opens over an installed copy. It's what every copy should run, even
  * when its number is lower (a revert). */
-type Latest = { k: "off" } | { k: "checking" } | { k: "ok"; version: string; kind: string | null } | { k: "failed"; message: string };
+type Latest = { k: "off" } | { k: "checking" } | { k: "ok"; version: string; kind: string | null; newer: boolean } | { k: "failed"; message: string };
 
 /** This setup carries a version other than the installed copy's (or there's no copy). */
 const carriesOther = (info: SetupInfo) => info.payload && (!info.installed?.version || cmp(info.version, info.installed.version) !== 0);
@@ -61,9 +61,10 @@ const fromGitHub = (job: Job, info: SetupInfo) => job === "update" && !carriesOt
  * gachamod handed over unless it was closing anyway or goes back to the background (src-setup starts it there). */
 const opensAfter = (job: Job, info: SetupInfo, openAfter: boolean) =>
   job === "apply" ? !!info.apply?.open && !info.apply.background : (job === "install" || job === "update") && openAfter;
-/** GitHub's Latest when it differs from the installed copy, higher or lower. */
+/** GitHub's Latest when it differs from the installed copy, higher or lower, or a newer build of the same version (which the setup next to
+ * gachamod can tell: it came with that copy). */
 const otherOnline = (latest: Latest, info: SetupInfo) =>
-  latest.k === "ok" && info.installed?.version && cmp(latest.version, info.installed.version) !== 0 ? latest : null;
+  latest.k === "ok" && info.installed?.version && (cmp(latest.version, info.installed.version) !== 0 || (latest.newer && !info.payload)) ? latest : null;
 
 /** How an offer to put a version in place of the installed one reads: update (higher), back (GitHub calls it a
  * revert, or it's lower with no word from GitHub), or install (anything else, without claiming it's newer). */
@@ -71,7 +72,7 @@ type Word = "update" | "back" | "install";
 function wordFor(version: string, installed: string | null | undefined, online: boolean, kind?: string | null): Word {
   const c = installed ? cmp(version, installed) : 1;
   if (online && (kind === "revert" || (!kind && c < 0))) return "back";
-  return c > 0 ? "update" : "install";
+  return c > 0 || (online && c === 0) ? "update" : "install";
 }
 /** What the update job puts in place, and how that reads. */
 function updateOffer(info: SetupInfo, latest: Latest): { version: string; word: Word } {
@@ -81,7 +82,7 @@ function updateOffer(info: SetupInfo, latest: Latest): { version: string; word: 
   return l ? { version: l.version, word: wordFor(l.version, inst, true, l.kind) } : { version: "", word: "update" };
 }
 const OFFER_LABEL: Record<Word, (v: string) => string> = {
-  update: (version) => t("Update to {version}", { version }),
+  update: (version) => (version ? t("Update to {version}", { version }) : t("Update gachamod")),
   back: (version) => t("Go back to {version}", { version }),
   install: (version) => t("Install {version}", { version }),
 };
@@ -148,7 +149,7 @@ export function Setup() {
   const checkLatest = useCallback(() => {
     skipped.current = false;
     setLatest({ k: "checking" });
-    api.latest().then((r) => { if (!skipped.current) setLatest({ k: "ok", version: r.version, kind: r.kind }); }).catch((e) => { if (!skipped.current) setLatest({ k: "failed", message: String(e) }); });
+    api.latest().then((r) => { if (!skipped.current) setLatest({ k: "ok", version: r.version, kind: r.kind, newer: r.newer }); }).catch((e) => { if (!skipped.current) setLatest({ k: "failed", message: String(e) }); });
   }, []);
   /** Stop waiting on GitHub: the answer, when it comes, is dropped. */
   const skipLatest = useCallback(() => { skipped.current = true; setLatest({ k: "off" }); }, []);
@@ -337,7 +338,7 @@ function Install(p: {
         <Hero title="gachamod" sub={t("Version {version} is installed.", { version: inst.version ?? "" })} />
         <p className="setup-p" title={inst.dir}>{t("gachamod is in {folder}.", { folder: inst.dir })}</p>
         <div className="setup-actions">
-          {online && <UpdateButton version={online.version} word={wordFor(online.version, inst.version, true, online.kind)} go={() => p.go("update")} />}
+          {online && <UpdateButton version={cmp(online.version, inst.version ?? "") ? online.version : ""} word={wordFor(online.version, inst.version, true, online.kind)} go={() => p.go("update")} />}
           <Button variant={online ? undefined : "primary"} size={online ? undefined : "lg"} icon="play" autoFocus={!online}
             onClick={() => void openApp(inst.dir).then(() => api.win("close"))}>{t("Open gachamod")}</Button>
           <Button icon="refresh" onClick={() => p.go("repair")} title={t("Puts back gachamod's files and shortcuts. Your mods and settings stay")}>{t("Repair")}</Button>
@@ -428,6 +429,7 @@ function Maintain({ info, latest, checkLatest, skipLatest, update, repair, unins
   }
   const online = otherOnline(latest, info);
   const sub = !inst.version ? undefined
+    : online && cmp(online.version, inst.version) === 0 ? t("An update for gachamod is out")
     : online ? t("Version {version} is installed. The latest release is {latest}.", { version: inst.version, latest: online.version })
     : latest.k === "ok" ? t("Version {version}, the latest release.", { version: inst.version })
     : t("Version {version}", { version: inst.version });
@@ -448,7 +450,7 @@ function Maintain({ info, latest, checkLatest, skipLatest, update, repair, unins
         </Card>
       </div>
       <div className="setup-actions">
-        {online && <UpdateButton version={online.version} word={wordFor(online.version, inst.version, true, online.kind)} go={update} />}
+        {online && <UpdateButton version={cmp(online.version, inst.version ?? "") ? online.version : ""} word={wordFor(online.version, inst.version, true, online.kind)} go={update} />}
         <Button icon="play" disabled={!inst.ok} onClick={() => void openApp(inst.dir).then(() => api.win("close"))}>{t("Open gachamod")}</Button>
         <SetupLang />
       </div>

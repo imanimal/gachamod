@@ -1,6 +1,6 @@
 // Tests for the GameBanana helpers that don't need a DOM: links, list parsing, update checks.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HQ_PASS, downloadSizes, downloadTotal, otherLooks, bestFile, filesToPick, queueDirectFile, takePickedOf, borrowedRecord, buildRequest, characterList, fileSet, isSourceFile, gbLinkTarget, hasNewerFile, hqScore, hqShape, imageToCover, kindOf, listByCreators, listMods, modPage, nameClose, neededMods, onCharacters, parseGbLink, parseSources, passwordsIn, queueModFile, topMods, updateFile, versionsOf, wordsFirst } from "./gamebanana";
+import { HQ_PASS, downloadSizes, downloadTotal, otherLooks, bestFile, filesToPick, queueDirectFile, takePickedOf, borrowedRecord, buildRequest, characterList, creatorPages, fileSet, isSourceFile, gbLinkTarget, hasNewerFile, hqScore, hqShape, imageToCover, kindOf, listByCreators, listMods, modPage, nameClose, neededMods, onCharacters, parseGbLink, parseSources, passwordsIn, queueModFile, topMods, updateFile, versionsOf, wordsFirst } from "./gamebanana";
 import { queue, type ModEntry, type QueueItem } from "./api";
 import type { GbFile, GbMod } from "./gamebanana";
 
@@ -238,7 +238,7 @@ describe("pages with several files", () => {
     const m = { ...page([f(1, "abs.zip", "", 10 * D, 38e6, 900), f(2, "patch_1-1_ini_files.zip", "for version 1.1", 40 * D, 9000, 300), f(3, "patch_1-2_ini_files.zip", "for version 1.2", 80 * D, 9000, 200), f(4, "golden_eyes.zip", "optional", 90 * D, 9000, 10)]), id: 9, name: "Abs", images: [], image: null, character: null, category: null, submitter: null, url: "", version: null, nsfw: false } as unknown as GbMod;
     const sent = vi.spyOn(queue, "add").mockImplementation(async (r) => ({ id: 1, req: r }) as unknown as QueueItem);
     await queueModFile("ef", m, bestFile(m)!, undefined, true);
-    expect(sent.mock.calls.map(([r]) => [r.fileId, r.then?.map((x) => x.fileId), r.meta.others])).toEqual([[1, [3], false]]);
+    expect(sent.mock.calls.map(([r]) => [r.fileId, r.then?.map((x) => [x.fileId, x.name]), r.meta.others])).toEqual([[1, [[3, "Abs (fix)"]], false]]);
     // the patch waits for the main file, and a page of nothing but small ones has none
     sent.mockClear();
     await queueModFile("ef", m, m.files[2]!);
@@ -467,6 +467,46 @@ describe("listByCreators", () => {
     ]);
     const r = await listByCreators([501, 502], { gbGameId: 4343, sort: "newest" });
     expect(r.items.map((c) => c.id)).toEqual([23, 21, 22]);
+  });
+  it("reads every creator, the first ones at once and the rest slowly, and keeps what came when some fail", async () => {
+    vi.useFakeTimers();
+    const base = Date.now(), asked: Array<{ id: number; at: number }> = [], bad = new Set<number>();
+    let open = 0, most = 0;
+    vi.stubGlobal("fetch", vi.fn(async (u: string) => {
+      const id = Number(/Generic_Submitter\]=(\d+)/.exec(u)?.[1] ?? 0);
+      if (id) asked.push({ id, at: Date.now() - base });
+      most = Math.max(most, ++open);
+      await new Promise((r) => setTimeout(r, 100));
+      open--;
+      if (bad.has(id)) return new Response("{}", { status: 429 });
+      return new Response(JSON.stringify(id ? { _aMetadata: { _bIsComplete: true }, _aRecords: [rec(id, 1, 1, id)] } : []));
+    }));
+    const read = async (ids: number[]) => {
+      const pages: Array<{ n: number; at: number; failed: boolean }> = [], from = Date.now();
+      const done = (async () => { for await (const p of creatorPages(ids, { gbGameId: 4343, sort: "newest" })) pages.push({ n: p.items.length, at: Date.now() - from, failed: !!p.failed }); })();
+      await vi.advanceTimersByTimeAsync(60_000);
+      await done;
+      return pages;
+    };
+    const ids = Array.from({ length: 150 }, (_, i) => 70_000 + i);
+    const pages = await read(ids);
+    expect(new Set(asked.map((a) => a.id)).size).toBe(150);
+    expect(pages.reduce((n, p) => n + p.n, 0)).toBe(150);
+    expect(pages[0]!.at).toBeLessThan(500);
+    expect(most).toBeLessThanOrEqual(4);
+    // after the first 64 never more than 8 in 3 seconds
+    const rest = asked.slice(64).map((a) => a.at);
+    for (let i = 0; i < rest.length; i += 8) expect(rest.filter((x) => x >= rest[i]! && x < rest[i]! + 2_900).length).toBeLessThanOrEqual(8);
+    expect(rest[rest.length - 1]! - rest[0]!).toBeGreaterThan(25_000);
+    // read again a moment later nothing is asked and nothing waits
+    const before = asked.length, again = await read(ids);
+    expect([asked.length - before, again[again.length - 1]!.at < 100]).toEqual([0, true]);
+    // one creator without an answer: the others are there. None of a group: the rest isn't asked for
+    bad.add(80_003);
+    expect((await read(Array.from({ length: 16 }, (_, i) => 80_000 + i))).map((p) => [p.n, p.failed])).toEqual([[7, true], [8, false]]);
+    for (let i = 90_008; i < 90_016; i++) bad.add(i);
+    expect((await read(Array.from({ length: 40 }, (_, i) => 90_000 + i))).map((p) => [p.n, p.failed])).toEqual([[8, false], [0, true]]);
+    vi.useRealTimers();
   });
 });
 

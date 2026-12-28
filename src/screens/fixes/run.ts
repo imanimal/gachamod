@@ -1,12 +1,13 @@
 // What the buttons in Mods > Problems do, for one card or many: fix, try, ignore, show again, turn off and wait, undo and
 // make again. A run over several cards is one Undo step and one message, and History can undo it as one too. Owner: FIXES
 // area.
-import { backups, errorText, library, modtools, type GameId, type ModBackup, type ModProblems, type Problem } from "../../lib/api";
+import { backups, errorText, library, modKeys, modtools, type Backup, type ClashKey, type GameId, type ModBackup, type ModProblems, type Problem } from "../../lib/api";
 import { fixMods, healthNow, noteFix, recordFixes, reloadHealth, runUpdates, skippedLine, stillBroken, viewMade, type AskFixers } from "../../lib/fixes";
 import { holdMods, holdsNow, releaseMods } from "../../lib/holds";
 import { linkToast, record, undo, worked } from "../../lib/history";
 import { stops, t, tb, tn } from "../../lib/i18n";
 import { emitApp } from "../../lib/store";
+import { keysChanged, recordBackups } from "../../ui/KeyEditor";
 import { toast, type ToastAction } from "../../ui/toast";
 import { keysOnlyOnScreen } from "../library/actions";
 import { flips, publish } from "../library/data";
@@ -18,6 +19,7 @@ import { clashList, conflictList, ignoredClashesPref, madeStore, noteRun } from 
 import { leftIn, manyFixed, oneFixed, seeLeft } from "./left";
 import { canRedo, undoChain, type Made } from "./made";
 import { endStep, inLine, lookingAt, setRun, setStep, type Run } from "./steps";
+import { newKeys } from "./words";
 
 const cardOf = (modId: string) => `m:${modId}`;
 
@@ -124,6 +126,25 @@ function report(game: GameId, how: "fix" | "try", made: Awaited<ReturnType<typeo
 export async function gateKeys(game: GameId, c: KeysCard) {
   const loud = c.clashes.flatMap((x) => x.keys).filter((k) => !k.onScreen), can = new Set(loud.filter((k) => k.fixable).map((k) => k.modId));
   await keysOnlyOnScreen(game, c.mods.flatMap((m) => (m.mod && can.has(m.modId) ? [m.mod] : [])), [...new Set(loud.filter((k) => !can.has(k.modId)).map((k) => k.name))]);
+  await clashList.read(game);
+}
+
+/** Give mods that can be on screen together the free keys found for them, as one step with Undo. The first mod keeps its key. */
+export async function freeKeys(game: GameId, c: KeysCard) {
+  const moves = new Map<string, ClashKey[]>();
+  for (const k of c.clashes.flatMap((x) => x.keys)) if (k.moves && k.to) moves.set(k.modId, [...(moves.get(k.modId) ?? []), k]);
+  const taken: Array<{ game: GameId; modId: string; backup: Backup }> = [];
+  let note: string | null = null, failed: unknown = null;
+  for (const [modId, list] of moves) {
+    try {
+      const r = await modKeys.rebindMany(game, modId, list.map((k) => ({ target: { ini: k.ini, section: k.section, field: k.field, index: k.index }, binding: k.to! })));
+      keysChanged(game, modId);
+      if (r.backup) { taken.push({ game, modId, backup: r.backup }); note = r.note; }
+    } catch (e) { failed ??= e; }
+  }
+  if (failed) toast(errorText(failed), true);
+  else if (taken.length) recordBackups(newKeys(c), taken, { brief: note ? stops([newKeys(c), note]) : newKeys(c) });
+  if (failed && taken.length) recordBackups(tn(taken.length, "Changed the keys of {n} mod", "Changed the keys of {n} mods"), taken, { quiet: true });
   await clashList.read(game);
 }
 

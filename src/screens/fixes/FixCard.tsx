@@ -16,12 +16,13 @@ import { wordBreaks } from "../../ui/wordBreaks";
 import { useQueueStep } from "../browse/cardQueue";
 import { updateInQueue, useUpdating } from "../library/actions";
 import { KindLink } from "../library/ModCard";
+import { ModLink } from "../modtools/ModLink";
 import { Preview, pictureOf, type NsfwMode } from "../library/Preview";
 import type { Card } from "./cards";
 import { canRedo, canSay, canUndo, doneLine, saidOf, type Made } from "./made";
 import type { CardPick } from "./PickGrid";
 import { useStep } from "./steps";
-import { actWords, cardLine, moreLine, noUndoWords, outcomeWords } from "./words";
+import { actWords, cardLine, moreLine, newKeys, noUndoWords, outcomeWords } from "./words";
 
 type Adult = (m: AdultInfo) => NsfwMode;
 /** A mod's picture, or its character's portrait, or its name. A mod that isn't installed any more has only its name. */
@@ -99,7 +100,7 @@ export const FixCard = memo(function FixCard({ game, card, at, selected, adult, 
   const line = cardLine(card), tip = (name: string) => t("{name}. Enter opens the details, Space selects", { name });
   if (card.type === "mod") {
     return (
-      <Frame id={card.id} at={at} on={on} selected={selected} off={!card.on} name={card.name} tip={tip(card.name)}
+      <Frame id={card.id} at={at} on={on} selected={selected} off={!card.on} name={card.name} tip={tip(card.name)} title={card.mod && <ModLink game={game} modId={card.modId} name={card.name} />}
         picture={<ModPicture game={game} mod={card.mod} name={card.name} adult={adult} />}
         badges={!card.on && <Badge tone="muted" title={t("This mod is off, so the problems don't count on Mods")}>{t("Off")}</Badge>}
         sub={card.mod?.character ? <CharLink game={game} name={card.mod.character} /> : card.mod ? <KindLink mod={card.mod} /> : null} line={line} more={moreLine(card)} foot={foot} />
@@ -108,9 +109,9 @@ export const FixCard = memo(function FixCard({ game, card, at, selected, adult, 
   const names = card.mods.map((m) => m.name), rest = names.length - 1, character = card.type === "conflict" ? card.group.character : card.mods.find((m) => m.mod?.character)?.mod?.character;
   return (
     <Frame id={card.id} at={at} on={on} selected={selected} className="is-pair" name={names.join(", ")} tip={tip(names.join(", "))}
-      title={!rest ? undefined : <><span>{names[0]}</span><span>{rest > 1 ? tn(rest, "and {n} more mod", "and {n} more mods") : names[1]}</span></>}
+      title={<>{card.mods.slice(0, rest > 1 ? 1 : 2).map((m) => <ModLink key={m.modId} game={game} modId={m.modId} name={m.name} />)}{rest > 1 && <span>{tn(rest, "and {n} more mod", "and {n} more mods")}</span>}</>}
       picture={<PairPicture game={game} mods={card.mods} adult={adult} mark={card.type === "keys" ? <><KeyCap label={card.clashes[0]!.label} />{card.clashes.length > 1 && <b>+{card.clashes.length - 1}</b>}</> : <Icon name="conflict" />} />}
-      sub={character ? <CharLink game={game} name={character} /> : tn(card.mods.length, "{n} mod", "{n} mods")} line={line} foot={foot} />
+      sub={character ? <CharLink game={game} name={character} /> : tn(card.mods.length, "{n} mod", "{n} mods")} line={line} more={card.type === "keys" && card.act === "free" ? newKeys(card) : null} foot={foot} />
   );
 });
 
@@ -148,7 +149,7 @@ export const MadeCard = memo(function MadeCard({ game, m, at, selected, adult, o
   const o = outcomeWords(m.outcome), what = doneLine(m);
   const icon: IconName = m.outcome === "worked" ? "check" : m.outcome === "undone" ? "undo" : m.outcome === "still" ? "warn" : m.outcome === "wrong" ? "flag" : "minus";
   return (
-    <Frame id={`made:${m.id}`} at={at} on={on} selected={selected} off={m.undone || !m.mod} name={m.name} tip={t("{name}. Enter opens the details, Space selects", { name: m.name })}
+    <Frame id={`made:${m.id}`} at={at} on={on} selected={selected} off={m.undone || !m.mod} name={m.name} title={m.mod && <ModLink game={game} modId={m.modId} name={m.name} />} tip={t("{name}. Enter opens the details, Space selects", { name: m.name })}
       picture={<ModPicture game={game} mod={m.mod} name={m.name} adult={adult} />}
       badges={<><Badge tone={o.tone} icon={icon} title={o.title}>{o.label}</Badge>{m.undone && saidOf(m) === false && <Badge tone="warn" icon="flag" title={outcomeWords("wrong").title}>{outcomeWords("wrong").label}</Badge>}</>}
       sub={<span title={new Date(m.at * 1000).toLocaleString()}>{t("{when}, by {who}", { when: timeAgo(m.at), who: m.tool || "gachamod" })}</span>}

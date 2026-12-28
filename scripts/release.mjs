@@ -3,6 +3,7 @@
 //   npm run release                    release the version in src-tauri/tauri.conf.json
 //   npm run release -- 0.1.1           set the version to 0.1.1 everywhere, commit it, then release
 //   npm run release -- 0.1.1 --notes "Fixed the profile list"
+//   npm run release -- 1.0.0 --replace      1.0.0 is out already: put this build in its place, under the same number
 //   npm run release -- 1.0.1 --kind fix [--force]
 //   npm run release -- --promote v1.0.0-alpha [--force] [--kind revert] [--dry-run]
 //   npm run release -- 1.0.1 --unsigned --notes "..."      a release to download by hand: no signing key needed
@@ -11,12 +12,14 @@
 //
 // It builds the signed installer and gachamod setup (scripts/build-installer.mjs), writes latest.json, pushes the
 // current branch and makes the GitHub release v<version> with them, marked Latest. Installed copies read latest.json
-// from the release GitHub marks Latest and run that version: any other version, higher or lower, is an update. They
-// only install an installer signed with the key in %USERPROFILE%\.tauri\gachamod.key, so keep a copy of that key
+// from the release GitHub marks Latest and go by the build number in it (crates/gacha-core/build.txt, counted up here), which
+// nobody sees. The version is only the name people read, so it can be any, the same one twice too. They only install an installer signed with the key in %USERPROFILE%\.tauri\gachamod.key, so keep a copy of that key
 // somewhere safe: without it no update can reach installed copies.
 //
 // --kind next | fix | revert   what the release is to players (default next). Only the wording changes: a revert
 //                              reads "gachamod is going back to 1.0.0-alpha", never as an upgrade.
+// --replace                    the version is out already: its files, page and tag become this build's. Copies update to it by its
+//                              build number. Without it, a version that is out stops the script.
 // --force                      copies install it without asking, even with updates set to only tell, and say so
 //                              in one toast afterwards. Copies with updates turned off still never look.
 // --promote <tag>              build nothing: rewrite the gachamod part of that release's latest.json (kind revert
@@ -61,7 +64,7 @@ const fail = (text) => { console.error(text); process.exit(1); };
 
 // ── arguments ──
 
-const USAGE = `Usage: npm run release -- [version] [--notes "text"] [--kind next|fix|revert] [--force] [--dry-run]
+const USAGE = `Usage: npm run release -- [version] [--replace] [--notes "text"] [--kind next|fix|revert] [--force] [--dry-run]
        npm run release -- --promote <tag> [--kind next|fix|revert] [--force] [--dry-run]
        npm run release -- [version] --unsigned [--notes "text"] [--dry-run]
        npm run release -- --sign <tag> [--kind next|fix] [--force] [--dry-run]`;
@@ -71,18 +74,22 @@ const KINDS = ["next", "fix", "revert"];
 const args = process.argv.slice(2);
 let bump = null;
 let notes = null;
+let news = null; // what installed copies show about the update; without it, the notes
 let kind = null;
 let force = false;
+let replace = false; // the version is out already, and this takes its place
 let promote = null;
 let dryRun = false;
 let unsigned = false;
 let sign = null;
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--notes") notes = args[++i] ?? "";
+  else if (args[i] === "--news") news = args[++i] ?? "";
   else if (args[i] === "--kind") {
     kind = args[++i] ?? "";
     if (!KINDS.includes(kind)) fail(`--kind is one of ${KINDS.join(", ")}, not "${kind}".`);
   } else if (args[i] === "--force") force = true;
+  else if (args[i] === "--replace") replace = true;
   else if (args[i] === "--dry-run") dryRun = true;
   else if (args[i] === "--unsigned") unsigned = true;
   else if (args[i] === "--sign") {
@@ -101,10 +108,13 @@ if (sign && (promote || unsigned || bump || notes !== null)) fail(`--sign builds
 
 // What installed copies read beside Tauri's own latest.json fields, which Tauri ignores (gacha-core app_update.rs
 // Meta reads it from the updater's raw answer):
-//   "gachamod": { "kind": "next" | "fix" | "revert", "force": false, "published": <unix seconds> }
+//   "gachamod": { "kind": "next" | "fix" | "revert", "force": false, "published": <unix seconds>, "build": 7 }
 // kind: the wording ("Update now" or "Go back now"). force: install without asking. published: when this release
-// became the one to run (made, or promoted).
-const meta = (k) => ({ kind: k, force, published: Math.floor(Date.now() / 1000) });
+// became the one to run (made, or promoted). build: which build it is, which is what copies compare.
+const meta = (k, build) => ({ kind: k, force, published: Math.floor(Date.now() / 1000), ...(build ? { build } : {}) });
+const BUILD_FILE = "crates/gacha-core/build.txt";
+const buildNow = () => Number(readFileSync(at(BUILD_FILE), "utf8").trim());
+const isUpdateFile = (name) => /^gachamod_.*update.*\.exe(\.sig)?$/.test(name);
 
 // what the notes say to people who have gachamod already
 const itself = (update) => `Already have gachamod? You don't need to do anything. This version downloads by itself and installs when you close the app (\`${update}\` is that download).`;
@@ -120,12 +130,14 @@ const conf = () => JSON.parse(readFileSync(at("src-tauri/tauri.conf.json"), "utf
 // which key made a public key or a signature: both are minisign files in base64, whose second line has the id after 2 bytes
 const keyId = (file) => Buffer.from(Buffer.from(file, "base64").toString("utf8").split("\n")[1] ?? "", "base64").subarray(2, 10).toString("hex");
 const signedWith = (feed) => keyId(feed.platforms?.["windows-x86_64"]?.signature ?? "");
-/** The key installed copies trust: the one that signed what they update to now. Empty when nothing is out. */
-async function liveKey() {
+/** What installed copies read now, or null when nothing is out. */
+async function liveFeed() {
   const r = await fetch(`https://github.com/${REPO}/releases/latest/download/latest.json`);
   if (!r.ok && r.status !== 404) fail(`Couldn't read the Latest release's latest.json (${r.status}).`);
-  return r.ok ? signedWith(await r.json()) : "";
+  return r.ok ? r.json() : null;
 }
+/** The key installed copies trust: the one that signed what they update to now. Empty when nothing is out. */
+const liveKey = async () => { const f = await liveFeed(); return f ? signedWith(f) : ""; };
 
 // ── point every copy at a release that's already out ──
 
@@ -144,7 +156,7 @@ if (promote) {
   if (String(feed.version).replace(/^v/, "") !== promote.slice(1)) fail(`${promote}'s latest.json says version ${feed.version}. Fix that release by hand first.`);
   const live = await liveKey();
   if (live && live !== signedWith(feed)) fail(`${promote} was signed with another key than the release that's out now, so no copy could go back to it. Release a fixed version instead.`);
-  feed.gachamod = meta(kind ?? "revert");
+  feed.gachamod = meta(kind ?? "revert", feed.gachamod?.build);
   writeFileSync(file, JSON.stringify(feed, null, 2) + "\n");
   const was = run("gh", ["release", "view", "-R", REPO, "--json", "tagName", "-q", ".tagName"], { ok: true }).out;
   console.log(`The Latest release is ${was || "none"}. ${promote} gets:\n${JSON.stringify(feed.gachamod, null, 2)}`);
@@ -167,11 +179,13 @@ if (!unsigned && !process.env.TAURI_SIGNING_PRIVATE_KEY && !existsSync(keyFile))
 // ── sign a release that went out without the key, and make it the update ──
 
 if (sign) {
-  const v = sign.slice(1), file = `gachamod_${v}_update.exe`;
+  const v = sign.slice(1);
   const view = run("gh", ["release", "view", sign, "-R", REPO, "--json", "isDraft,isPrerelease,assets,body"], { ok: true });
   if (!view.ok) fail(`${sign} isn't a release on GitHub. The releases: https://github.com/${REPO}/releases`);
   const info = JSON.parse(view.out);
-  if (!info.assets.some((a) => a.name === file)) fail(`${sign} has no ${file} to sign.`);
+  const file = info.assets.map((a) => a.name).find((n) => isUpdateFile(n) && n.endsWith(".exe"));
+  if (!file) fail(`${sign} has no update file to sign.`);
+  const itsBuild = run("gh", ["api", `repos/${REPO}/contents/${BUILD_FILE}?ref=${sign}`, "-H", "Accept: application/vnd.github.raw"], { ok: true });
   const mine = keyId(conf().plugins.updater.pubkey);
   const its = JSON.parse(run("gh", ["api", `repos/${REPO}/contents/src-tauri/tauri.conf.json?ref=${sign}`, "-H", "Accept: application/vnd.github.raw"]).out);
   if (keyId(its.plugins.updater.pubkey) !== mine) fail(`${sign} was built for another signing key, so it could never update again. Make a new release instead.`);
@@ -191,7 +205,7 @@ if (sign) {
   const latest = join(dir, "latest.json");
   const feed = {
     version: v, notes: info.body.replace(/\r/g, "").split("\n\nDownload `gachamod-setup.exe`")[0], pub_date: new Date().toISOString(),
-    platforms: { "windows-x86_64": { signature, url }, "windows-x86_64-nsis": { signature, url } }, gachamod: meta(kind ?? "next"),
+    platforms: { "windows-x86_64": { signature, url }, "windows-x86_64-nsis": { signature, url } }, gachamod: meta(kind ?? "next", itsBuild.ok ? Number(itsBuild.out) : 0),
   };
   writeFileSync(latest, JSON.stringify(feed, null, 2) + "\n");
   if (dryRun) {
@@ -215,9 +229,12 @@ if (spawnSync("node", [at("scripts/notices.mjs"), "--check"], { cwd: root, stdio
 const current = conf().version;
 const version = bump ?? current;
 const tag = `v${version}`;
-if (run("gh", ["release", "view", tag, "-R", REPO], { ok: true }).ok) {
-  fail(`${tag} is already released. Pass another version (npm run release -- <version>), or point every copy at it: npm run release -- --promote ${tag}`);
+const alreadyOut = run("gh", ["release", "view", tag, "-R", REPO, "--json", "assets"], { ok: true });
+if (alreadyOut.ok && !replace) {
+  fail(`${tag} is already released. Put this build in its place (npm run release -- ${version} --replace), pass another version, or point every copy at it: npm run release -- --promote ${tag}`);
 }
+if (replace && !alreadyOut.ok) fail(`${tag} isn't on GitHub, so there is nothing to replace. Leave out --replace.`);
+if (replace && unsigned) fail("--replace needs the signing key: a release copies update to can't lose its signature.");
 
 // GitHub takes a workflow file it doesn't know yet only from a sign-in that may change workflows, and says so after the build
 const flows = (ref) => run("git", ["ls-tree", ref, ".github/workflows/"], { ok: true }).out.split("\n").filter(Boolean);
@@ -227,7 +244,9 @@ if (unknown.length && !login.out.includes("'workflow'")) {
   fail(`GitHub would refuse the push: ${unknown.join(", ")} changed, and this sign-in may not change workflows.
 Either allow that once (gh auth refresh -h github.com -s workflow), or commit without the change.`);
 }
-const live = unsigned ? "" : await liveKey();
+const feedNow = await liveFeed(), live = unsigned || !feedNow ? "" : signedWith(feedNow);
+// always higher than the one that is out, and as it is when somebody counted it up for a build they tried first
+const build = Math.max(buildNow(), (feedNow?.gachamod?.build ?? 0) + 1);
 const newKey = !!live && live !== keyId(conf().plugins.updater.pubkey);
 
 // ── notes ──
@@ -244,7 +263,7 @@ if (offNotes.length) fail(`The release notes read like a template. Reword them, 
 ${offNotes.map((o) => `  ${o}`).join("\n")}`);
 
 if (dryRun) {
-  console.log(`${tag} from ${branch}, ${run("git", ["log", "-1", "--format=%h %s"]).out}${unsigned ? "\nUnsigned: a prerelease nobody updates to. releases/latest keeps pointing at the old one, on the website too." : ""}
+  console.log(`${tag} (build ${build}${replace ? `, in place of the ${tag} that is out` : ""}) from ${branch}, ${run("git", ["log", "-1", "--format=%h %s"]).out}${unsigned ? "\nUnsigned: a prerelease nobody updates to. releases/latest keeps pointing at the old one, on the website too." : ""}
 ${newKey ? "The signing key is a new one: installed copies can't take this release, so the notes ask for a download by hand.\n" : ""}
 ${notes}
 
@@ -272,16 +291,17 @@ if (bump && bump !== current) {
   console.log(`Version ${current} -> ${version}`);
   setVersion(version);
 }
+if (build !== buildNow()) writeFileSync(at(BUILD_FILE), `${build}\n`);
 
 // ── build ──
 
-console.log(`Building gachamod ${version}. This takes a few minutes.`);
+console.log(`Building gachamod ${version}, build ${build}. This takes a few minutes.`);
 const env = { ...process.env };
 if (unsigned) delete env.TAURI_SIGNING_PRIVATE_KEY;
 else env.TAURI_SIGNING_PRIVATE_KEY ??= readFileSync(keyFile, "utf8").trim();
 env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ??= "";
-const build = spawnSync("node", [at("scripts/build-installer.mjs")], { cwd: root, stdio: "inherit", env });
-if (build.status !== 0) fail("The build failed, so nothing was released. A version change stays in your working tree.");
+const built = spawnSync("node", [at("scripts/build-installer.mjs")], { cwd: root, stdio: "inherit", env });
+if (built.status !== 0) fail("The build failed, so nothing was released. A version change stays in your working tree.");
 if (spawnSync("node", [at("scripts/no-testing.mjs"), at("dist")], { cwd: root, stdio: "inherit" }).status !== 0) fail("Players would get the testing tools (above), so nothing was released.");
 
 const dir = at("target/release/bundle/nsis");
@@ -295,7 +315,8 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 // NSIS's installer goes up as the update file, so the download people pick is gachamod-setup.exe. The signature
 // covers the file's bytes, not its name.
-const update = `gachamod_${version}_update.exe`;
+// Named by its build, so a copy never gets one build's file with another one's signature while a release is replaced.
+const update = `gachamod_update_${build}.exe`;
 copyFileSync(join(dir, nsis), join(out, update));
 const feedFiles = [];
 if (!unsigned) {
@@ -306,10 +327,10 @@ if (!unsigned) {
   const latest = join(out, "latest.json");
   writeFileSync(latest, JSON.stringify({
     version,
-    notes,
+    notes: news ?? notes,
     pub_date: new Date().toISOString(),
     platforms: { "windows-x86_64": { signature, url }, "windows-x86_64-nsis": { signature, url } },
-    gachamod: meta(kind ?? "next"),
+    gachamod: meta(kind ?? "next", build),
   }, null, 2) + "\n");
   feedFiles.push(join(out, `${update}.sig`), latest);
 }
@@ -317,14 +338,16 @@ if (!unsigned) {
 // ── commit, push, publish ──
 
 if (run("git", ["status", "--porcelain"]).out) {
-  run("git", ["add", "src-tauri/tauri.conf.json", "package.json", "package-lock.json", "Cargo.toml", "Cargo.lock"]);
+  run("git", ["add", "src-tauri/tauri.conf.json", "package.json", "package-lock.json", "Cargo.toml", "Cargo.lock", BUILD_FILE]);
   run("git", ["commit", "-m", `Release ${version}`]);
 }
 run("git", ["push", "origin", "HEAD"], { show: true });
 const sha = run("git", ["rev-parse", "HEAD"]).out;
 
 const body = join(out, "notes.md");
-writeFileSync(body, `${notes}
+// the page is the owner's release text as it is. Only copies that can't update by themselves need more said
+writeFileSync(body, !unsigned && !newKey ? `${notes}
+` : `${notes}
 
 Download \`gachamod-setup.exe\` and run it. Click More info, then Run anyway if Windows warns you.
 
@@ -332,8 +355,20 @@ ${unsigned ? byHand : newKey ? byHandOnce : itself(update)}
 `);
 const off = wordingProblems(readFileSync(body, "utf8"));
 if (off.length) fail(`The release notes read like a template. Reword:\n${off.map((o) => `  ${o}`).join("\n")}`);
-run("gh", ["release", "create", tag, ...setups, join(out, update), ...feedFiles,
+if (replace) {
+  const [latest] = feedFiles.splice(1, 1);
+  // the note copies read goes up last, once the file it names is there, and what it named before goes after that
+  run("gh", ["release", "upload", tag, ...setups, join(out, update), ...feedFiles, "-R", REPO, "--clobber"], { show: true });
+  run("gh", ["release", "upload", tag, latest, "-R", REPO, "--clobber"], { show: true });
+  if (!run("gh", ["api", "-X", "PATCH", `repos/${REPO}/git/refs/tags/${tag}`, "-f", `sha=${sha}`, "-F", "force=true"], { ok: true }).ok) {
+    run("gh", ["api", "-X", "POST", `repos/${REPO}/git/refs`, "-f", `ref=refs/tags/${tag}`, "-f", `sha=${sha}`]);
+  }
+  run("gh", ["release", "edit", tag, "-R", REPO, "--title", `gachamod ${version}`, "--notes-file", body, "--draft=false", "--prerelease=false", "--latest"], { show: true });
+  for (const { name } of JSON.parse(alreadyOut.out).assets.filter((a) => isUpdateFile(a.name) && !a.name.startsWith(update))) {
+    run("gh", ["release", "delete-asset", tag, name, "-R", REPO, "--yes"], { ok: true });
+  }
+} else run("gh", ["release", "create", tag, ...setups, join(out, update), ...feedFiles,
   "-R", REPO, "--target", sha, "--title", `gachamod ${version}`, "--notes-file", body, ...(unsigned ? ["--prerelease", "--latest=false"] : ["--latest"])], { show: true });
-run("git", ["fetch", "--tags", "origin"], { ok: true });
+run("git", ["fetch", "--tags", "--force", "origin"], { ok: true });
 console.log(`\nReleased https://github.com/${REPO}/releases/tag/${tag}`);
 if (unsigned) console.log(`Installed copies don't get it yet. On the PC with the signing key: npm run release -- --sign ${tag}`);

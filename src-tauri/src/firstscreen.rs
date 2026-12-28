@@ -16,12 +16,28 @@ use gacha_paint::{SavedCloth, SavedLayer, SavedLit, SavedStream};
 use serde::Deserialize;
 
 const FILE: &str = "first.json";
+/// Each opening's picture, `<opening>.json`, and in `next` which opening the next start plays and in what look. The page says that the moment
+/// it changes, long before the new picture is painted: a game switched to and played at once closes the window first.
+const EACH: &str = "first";
+/// Where an opening's picture is kept. None for a name that is none.
+fn file_of(data: &std::path::Path, opening: &str) -> Option<std::path::PathBuf> {
+    let name = if opening.is_empty() { "none" } else { opening };
+    name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-').then(|| data.join(EACH).join(format!("{name}.json")))
+}
+/// The picture for this start, and the look it has to have. From before there was one for each: `first.json`, whatever it shows.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn picked(data: &std::path::Path) -> Option<(std::path::PathBuf, Option<String>)> {
+    match std::fs::read_to_string(data.join(EACH).join("next")) {
+        Ok(next) => { let (opening, look) = next.split_once('\n')?; Some((file_of(data, opening)?, Some(look.to_string()))) }
+        Err(_) => Some((data.join(FILE), None)),
+    }
+}
 
 /// The page's pictures for the next start. `png`: the window as the opening finds it. `parts`: what lies over it until then.
 /// A file from before there were parts has the words in `png`, on nothing but `bg`.
 #[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Deserialize)]
-struct Saved { bg: String, scale: f32, png: String, #[serde(default)] parts: Option<Vec<SavedPart>>, #[serde(default)] layers: Vec<SavedLayer>, #[serde(default)] cloths: Vec<SavedCloth>, #[serde(default)] streams: Vec<SavedStream>, ring: SavedRing, #[serde(default)] opening: Option<String>, #[serde(default)] art: Option<u32> }
+struct Saved { #[serde(default)] look: Option<String>, bg: String, scale: f32, png: String, #[serde(default)] parts: Option<Vec<SavedPart>>, #[serde(default)] layers: Vec<SavedLayer>, #[serde(default)] cloths: Vec<SavedCloth>, #[serde(default)] streams: Vec<SavedStream>, ring: SavedRing, #[serde(default)] opening: Option<String>, #[serde(default)] art: Option<u32> }
 impl Saved {
     /// An older gachamod made it, and that opening's picture has changed since (src/splash/art.json).
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -44,13 +60,28 @@ struct SavedRing { x: f32, y: f32, r: f32, w: f32, color: String, #[serde(defaul
 /// The most a first.json may weigh. Most are a few hundred KB; a painting that lives has 6 MB, and 14 on a screen at 300 %.
 const MOST: usize = 20 << 20;
 
+/// Which opening the next start plays, and in what look.
+#[tauri::command]
+pub async fn first_screen_next(st: tauri::State<'_, crate::state::AppState>, opening: Option<String>, look: String) -> gacha_core::Result<()> {
+    let data = st.data_dir.clone();
+    crate::state::blocking(move || {
+        let opening = opening.unwrap_or_default();
+        if file_of(&data, &opening).is_none() { return Err(gacha_core::Error::Invalid("Not an opening".into())); }
+        std::fs::create_dir_all(data.join(EACH))?;
+        gacha_core::xxmi::write_atomic(&data.join(EACH).join("next"), format!("{opening}\n{look}").as_bytes())
+    }).await
+}
+
 /// Keep the page's pictures for the next start.
 #[tauri::command]
 pub async fn first_screen_save(st: tauri::State<'_, crate::state::AppState>, first: serde_json::Value) -> gacha_core::Result<()> {
-    let file = st.data_dir.join(FILE);
+    let data = st.data_dir.clone();
     crate::state::blocking(move || {
+        let file = first["opening"].as_str().or(Some("")).and_then(|o| file_of(&data, o)).ok_or_else(|| gacha_core::Error::Invalid("Not an opening".into()))?;
         let text = serde_json::to_string(&first)?;
         if text.len() > MOST || serde_json::from_value::<Saved>(first).is_err() { return Err(gacha_core::Error::Invalid("Not a first screen".into())); }
+        std::fs::create_dir_all(data.join(EACH))?;
+        let _ = std::fs::remove_file(data.join(FILE));
         gacha_core::xxmi::write_atomic(&file, text.as_bytes())
     }).await
 }
@@ -533,8 +564,9 @@ mod win {
     impl Scene {
         /// The page's pictures from the last start.
         fn saved(data: &Path) -> Option<Scene> {
-            let s: Saved = serde_json::from_slice(&std::fs::read(data.join(super::FILE)).ok()?).ok()?;
-            if !(0.4..=8.0).contains(&s.scale) || s.outdated() { return None; }
+            let (file, look) = super::picked(data)?;
+            let s: Saved = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+            if !(0.4..=8.0).contains(&s.scale) || s.outdated() || look.is_some_and(|l| s.look.as_deref() != Some(l.as_str())) { return None; }
             let pic = unpack(&s.png)?;
             let (w, h) = (pic.w, pic.h);
             let g = s.ring;
@@ -711,7 +743,8 @@ mod win {
             let game = read("setup-game.json")["games"][0].as_str().map(String::from);
             let theme = look["theme"].as_str().map(String::from).or(game).unwrap_or_default();
             // the scheme the app had last. When it follows Windows, that can be from before Windows changed
-            let light = look["scheme"].as_str() == Some("light") && (look["choice"].as_str() != Some("system") || gacha_core::devtools::windows_is_light());
+            // as it was picked, else as Windows is: also on the very first start, when nothing is kept yet
+            let light = match look["scheme"].as_str().filter(|_| look["choice"].as_str() != Some("system")) { Some(s) => s == "light", None => gacha_core::devtools::windows_is_light() };
             // the colours index.html gives each opening
             let (bg, ink) = match (theme.as_str(), light) {
                 ("zzz", _) | ("dot", false) => (0x000000, 0xf2f2f2),
@@ -1055,6 +1088,35 @@ mod win {
             let now: std::collections::HashMap<String, u32> = serde_json::from_str(include_str!("../../src/splash/art.json")).unwrap();
             assert!(shows("sp", Some(now["sp"])) && shows("zzz", None));
             assert!(!shows("sp", Some(now["sp"] - 1)) && !shows("sp", None));
+        }
+
+        /// The owner started into Zenless with Neverness' picture: the game was switched and played before the new one was painted.
+        #[test]
+        fn a_start_never_shows_another_openings_picture() {
+            let d = tempfile::tempdir().unwrap();
+            let put = |at: &str, opening: &str, look: Option<&str>, red: u8| {
+                let file = serde_json::json!({ "bg": "#000000", "scale": 1.0, "png": png(8, 8, |_, _| [red, 0, 0]), "opening": opening, "look": look, "ring": { "x": 4, "y": 4, "r": 2, "w": 1, "color": "#ffffff" } });
+                std::fs::create_dir_all(d.path().join("first")).unwrap();
+                std::fs::write(d.path().join(at), file.to_string()).unwrap();
+            };
+            let next = |opening: &str, look: &str| std::fs::write(d.path().join("first/next"), format!("{opening}\n{look}")).unwrap();
+            let shows = || Scene::saved(d.path()).map(|s| s.base.as_ref().map_or(s.parts[0].pic.px[2], |b| b.px[2]));
+            // from before: the only one there is
+            put("first.json", "gi", None, 10);
+            assert_eq!(shows(), Some(10));
+            put("first/gi.json", "gi", Some("dark"), 20);
+            next("gi", "dark");
+            assert_eq!(shows(), Some(20));
+            // switched to a game whose opening has no picture yet: none, not the last game's
+            next("zzz", "dark");
+            assert_eq!(shows(), None);
+            put("first/zzz.json", "zzz", Some("dark"), 30);
+            assert_eq!(shows(), Some(30));
+            // its picture is from another look (light, another size of text)
+            next("zzz", "light");
+            assert_eq!(shows(), None);
+            next("../../x", "dark");
+            assert_eq!(shows(), None);
         }
 
         #[test]

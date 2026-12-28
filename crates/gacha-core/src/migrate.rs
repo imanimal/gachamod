@@ -33,12 +33,16 @@ mod loaders;
 mod readers;
 mod same;
 mod settings;
+mod hestia;
+mod stores;
 #[cfg(test)]
 mod settings_tests;
 #[cfg(test)]
 mod fixture_tests;
 #[cfg(test)]
 mod shape_tests;
+#[cfg(test)]
+mod store_tests;
 #[cfg(test)]
 mod pak_tests;
 #[cfg(test)]
@@ -127,6 +131,9 @@ pub struct Placed {
     pub moved: bool,
     /// The other manager's link it replaced (move only).
     pub link: Option<String>,
+    /// A moved folder that had no file of gachamod's before: Undo takes the ones it got here out again.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub clean: bool,
     /// `.pak` mods: files that aren't as they lay where it came from, by the path they had there. Of a moved folder, the ones
     /// that got another name or place in it. Of a copy, the ones in the game's folder that go in and out with it now.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -154,6 +161,9 @@ pub struct MigrateUndo {
     /// Pictures given to mods that were here, from the manager's copy of them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pictures: Vec<String>,
+    /// Mods whose own picture gave way to the one the player had picked in the manager.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub covers: Vec<String>,
     /// Mods that were here already, so the manager's copies of them stayed out.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub same: Vec<String>,
@@ -213,11 +223,13 @@ struct Preset {
     about: Option<String>,
     /// The keys that switch to it, in gachamod's words ("Ctrl+Alt+1").
     hotkey: Option<String>,
+    /// It is packed with all its mods in this file, of so many bytes unpacked: what is in it shows once it comes in (hestia.rs).
+    packed: Option<(PathBuf, u64)>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct Meta {
-    name: Option<String>, notes: Option<String>, tags: Vec<String>, author: Option<String>, gb_id: Option<u64>, favorite: bool,
+    name: Option<String>, notes: Option<String>, tags: Vec<String>, author: Option<String>, gb_id: Option<u64>, favorite: bool, version: Option<String>,
     /// Text naming the character, matched against the roster when the mod has none yet.
     character: Option<String>,
     nsfw: bool,
@@ -239,6 +251,10 @@ struct Outside {
     link: Option<PathBuf>,
     /// A picture the manager keeps outside the mod, copied in as `preview.<ext>` when the mod has none.
     preview: Option<PathBuf>,
+    /// Files the manager lays over the mod's own when it turns it on: the inis the player changed there.
+    over: Option<PathBuf>,
+    /// Unpacked by gachamod for this import, so it is moved in, and Undo treats it as a copy.
+    unpacked: bool,
 }
 
 struct Source {
@@ -258,7 +274,7 @@ struct Source {
     /// Mods it has off without renaming them (3DMigoto still loads them).
     off: Vec<Vec<Ref>>,
     notes: Vec<String>,
-    /// Pictures the player gave mods that are in Mods, kept somewhere else.
+    /// Pictures the player gave mods or picked for them, in the manager's own folder or the mod's.
     pictures: Vec<(Vec<Ref>, PathBuf)>,
     takes: Vec<settings::Take>,
     left: Vec<&'static str>,
@@ -672,30 +688,6 @@ fn peaky(env: &Env) -> Vec<Source> {
     vec![s]
 }
 
-/// WZMM (ZZZ): `%APPDATA%\wzmm\settings.json` `xxmiPath` (the ZZMI folder). Off mods are moved to
-/// `<ZZMI>\dismods\`; groups `%APPDATA%\wzmm\groups\<id>.json` {name, mods: [folder names]}.
-fn wzmm(env: &Env) -> Vec<Source> {
-    if env.game != "zzz" { return Vec::new(); }
-    let Some(dir) = env.roaming.as_ref().map(|r| r.join("wzmm")) else { return Vec::new() };
-    if !dir.is_dir() { return Vec::new(); }
-    let cfg = read_json(&dir.join("settings.json")).unwrap_or_default();
-    let zzmi = text(&cfg, &["xxmiPath"]).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("C:\\XXMI\\ZZMI"));
-    let mut s = Source::new("wzmm", "WZMM", &["WZMM.exe"], &dir);
-    settings::wzmm(&mut s, &cfg);
-    if same_dir(&zzmi.join("Mods"), &env.mods) {
-        let dis = zzmi.join("dismods");
-        if dis.is_dir() { s.outside = outside_from(&dis, false); s.library = Some(dis); }
-        if zzmi.join("modvars").is_dir() { s.notes.push("WZMM's other variants in modvars stay where they are".into()); }
-    }
-    for f in files_with_ext(&dir.join("groups"), "json") {
-        let Some(v) = read_json(&f) else { continue };
-        // every folder in Mods is one mod to it, a character's too
-        let refs = |n: String| match is_folder_name(&n) { true => vec![Ref::Name(n.clone()), Ref::Path(env.mods.join(n))], false => vec![Ref::Name(n)] };
-        s.presets.push(Preset { name: text(&v, &["name"]).unwrap_or_else(|| stem(&f)), entries: strings(get(&v, "mods")).into_iter().map(|n| Entry { refs: refs(n), ..Default::default() }).collect(), ..Default::default() });
-    }
-    vec![s]
-}
-
 /// GMM (GenshinModManager): SQLite `%APPDATA%\GenshinModManager\app_data.sqlite` and `app_data_<game>.sqlite`;
 /// `settings.mods_folder_path` says which Mods folder a file is for.
 fn gmm(env: &Env) -> Vec<Source> {
@@ -743,79 +735,6 @@ fn add_rows(presets: &mut Vec<Preset>, rows: impl Iterator<Item = (String, Vec<R
             None => presets.push(Preset { name, entries: vec![Entry { refs, ..Default::default() }], ..Default::default() }),
         }
     }
-}
-
-/// GIMM (Genshin): electron-store `%APPDATA%\gimm\config.json`, `modFolder` (its collection) and `gimiFolder`
-/// (Mods). A mod is on when a copy with the same folder name is in Mods.
-fn gimm(env: &Env) -> Vec<Source> {
-    let Some(cfg) = env.roaming.as_ref().map(|r| r.join("gimm").join("config.json")) else { return Vec::new() };
-    let Some(v) = read_json(&cfg) else { return Vec::new() };
-    if !text(&v, &["gimiFolder"]).is_some_and(|g| same_dir(Path::new(&g), &env.mods)) { return Vec::new(); }
-    let mut s = Source::new("gimm", "GIMM", &["GIMM.exe"], &cfg);
-    if let Some(lib) = text(&v, &["modFolder"]).map(PathBuf::from).filter(|p| p.is_dir()) {
-        for d in real_subdirs(&lib) {
-            let name = name_of(&d);
-            let copy = env.mods.join(&name);
-            let shown = copy.is_dir().then_some(copy);
-            s.outside.push(Outside { rel: name, on: shown.is_some(), shown, dir: d, ..Default::default() });
-        }
-        s.library = Some(lib);
-    }
-    vec![s]
-}
-
-/// HoyoModManagerGo: SQLite `%LOCALAPPDATA%\HoyoModManagerGo\cache\hmm.db` (mod, playlist,
-/// playlist_mod_cross_ref). Its store `<root>\<Genshin|StarRail|ZZZ|WuWa>\<character>\<folder>`; the root is in its
-/// rosedb settings under `root_mod_dir`. Mods that are on are copied to `<Mods>\<id>_<folder>`.
-fn hoyomm(env: &Env) -> Vec<Source> {
-    let folder = match env.game.as_str() { "gi" => "Genshin", "hsr" => "StarRail", "zzz" => "ZZZ", "ww" => "WuWa", _ => return Vec::new() };
-    let Some(cache) = env.local.as_ref().map(|l| l.join("HoyoModManagerGo").join("cache")) else { return Vec::new() };
-    let db = cache.join("hmm.db");
-    let Some(c) = open_ro(&db) else { return Vec::new() };
-    let Some(store) = rosedb_path(&cache.join("rosedb_basic"), "root_mod_dir").map(|r| r.join(folder)).filter(|p| p.is_dir()) else { return Vec::new() };
-    let mut s = Source::new("hoyomm", "HoyoModManagerGo", &["skin-mod-manager.exe"], &db);
-    if let Ok(mut st) = c.prepare("SELECT id, fname, char_name, gb_id FROM mod") {
-        let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<i64>>(3)?)));
-        for (id, fname, ch, gb) in rows.into_iter().flatten().flatten() {
-            let ch = ch.unwrap_or_default();
-            let dir = store.join(&ch).join(&fname);
-            if !dir.is_dir() { continue; }
-            let copy = env.mods.join(format!("{id}_{fname}"));
-            let shown = copy.is_dir().then_some(copy);
-            s.ids.insert(id.to_string(), dir.clone());
-            // the copies in Mods are named "<id>_<folder>": the folder name is the mod's
-            s.meta.push((vec![Ref::Id(id.to_string())], Meta { name: Some(fname.clone()), character: Some(ch.clone()).filter(|c| !c.is_empty()), gb_id: gb.filter(|&g| g > 0).map(|g| g as u64), ..Default::default() }));
-            let rel = if ch.is_empty() { fname } else { format!("{ch}/{fname}") };
-            s.outside.push(Outside { rel, on: shown.is_some(), shown, dir, ..Default::default() });
-        }
-    }
-    if let Ok(mut st) = c.prepare("SELECT p.playlist_name, x.mod_id FROM playlist p JOIN playlist_mod_cross_ref x ON x.playlist_id = p.id ORDER BY p.id") {
-        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)));
-        let rows: Vec<(String, i64)> = rows.into_iter().flatten().flatten().filter(|(_, m)| s.ids.contains_key(&m.to_string())).collect();
-        add_rows(&mut s.presets, rows.into_iter().map(|(p, m)| (p, vec![Ref::Id(m.to_string())])));
-    }
-    s.library = Some(store);
-    vec![s]
-}
-
-/// A path saved after `key` in a rosedb data folder (the last one written wins).
-fn rosedb_path(dir: &Path, key: &str) -> Option<PathBuf> {
-    let mut found = None;
-    for f in fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file()) {
-        if fs::metadata(&f).map(|m| m.len()).unwrap_or(0) > 64 * 1024 * 1024 { continue; }
-        let Ok(bytes) = fs::read(&f) else { continue };
-        let k = key.as_bytes();
-        let mut i = 0;
-        while let Some(at) = bytes[i..].windows(k.len()).position(|w| w == k).map(|p| p + i) {
-            i = at + k.len();
-            // the value follows within a few bytes: a drive letter, a colon and a slash
-            let tail = &bytes[i..bytes.len().min(i + 4096)];
-            let Some(start) = tail.windows(3).position(|w| w[0].is_ascii_alphabetic() && w[1] == b':' && (w[2] == b'\\' || w[2] == b'/')).filter(|&s| s < 24) else { continue };
-            let end = tail[start..].iter().position(|&b| b < 0x20 || b == b'"').map_or(tail.len(), |e| start + e);
-            if let Ok(s) = std::str::from_utf8(&tail[start..end]) { found = Some(PathBuf::from(s.trim_end_matches(['\\', '/']))); }
-        }
-    }
-    found
 }
 
 /// SkinSelectImpact: a portable program. `Data\App_Settings.json` (`GS_Mods_Path`, `SR_`, `WW_`, `ZZ_`, `AE_`) says
@@ -925,13 +844,18 @@ fn emmm(env: &Env) -> Vec<Source> {
 }
 
 /// Fairy's Secret Folder keeps profiles in WebView2 storage; its Settings > Backup file is read when the user picks
-/// it: `keys.mod_profiles` (JSON text: [{name, tab, enabledModRelativePaths}], paths from `Mods\<tab's folder>`) and
-/// `keys.favoriteMods`.
+/// it, or lies where a browser window saves it (`zzz_mod_hub_backup_<date>.json`, the newest): `keys.mod_profiles` (JSON text:
+/// [{name, description, tab, enabledModRelativePaths}], paths from `Mods\<tab's folder>`), `keys.favoriteMods` and `keys.mods_path`.
 fn fairy(env: &Env) -> Vec<Source> {
     if env.game != "zzz" { return Vec::new(); }
-    let Some(file) = env.picked.as_ref().filter(|p| p.is_file()) else { return Vec::new() };
+    let saved = || env.search.iter().flat_map(|d| files_with_ext(d, "json")).filter(|p| name_of(p).starts_with("zzz_mod_hub_backup_")).max_by_key(|p| (fs::metadata(p).and_then(|m| m.modified()).ok(), name_of(p)));
+    let picked = env.picked.clone().filter(|p| p.is_file());
+    let own = picked.is_none();
+    let Some(file) = &picked.or_else(saved) else { return Vec::new() };
     let Some(v) = read_json(file) else { return Vec::new() };
     let Some(keys) = get(&v, "keys") else { return Vec::new() };
+    // one nobody picked has to be about these mods
+    if own && !text(keys, &["mods_path"]).is_some_and(|m| same_dir(Path::new(&m), &env.mods)) { return Vec::new(); }
     let tab_dir = |t: &str| match t { "npcs" => "NPCs", "bangboos" => "Bangboos", "weapons" => "Weapons", "ui" => "UI", "enemies" => "Enemies", _ => "Playable Characters" };
     let mut s = Source::new("fairy", "Fairy's Secret Folder", &["zzzmodmanager-tauri.exe", "ZZZ Mod Hub.exe"], file);
     if let Some(Value::Array(list)) = get(keys, "mod_profiles").map(unwrap_json) {
@@ -942,7 +866,7 @@ fn fairy(env: &Env) -> Vec<Source> {
                 let leaf = r.rsplit(['/', '\\']).next().unwrap_or(&r).to_string();
                 Entry { refs: vec![Ref::Rel(format!("{base}/{r}")), Ref::Rel(r), Ref::Name(leaf)], ..Default::default() }
             }).collect();
-            s.presets.push(Preset { name, entries, ..Default::default() });
+            s.presets.push(Preset { name, entries, about: text(p, &["description"]), ..Default::default() });
         }
     }
     for n in strings(get(keys, "favoriteMods").map(unwrap_json).as_ref()) {
@@ -1076,7 +1000,12 @@ fn linked(env: &Env, sources: &mut Vec<Source>, links: &[(PathBuf, PathBuf)]) {
     let mods = canon_key(&env.mods);
     let shared: Vec<String> = env.search.iter().chain(&env.home).chain(&env.roaming).chain(&env.local).map(|p| canon_key(p)).collect();
     let too_wide = |p: &Path| { let k = pkey(p); p.parent().is_none() || under(&mods, &k) || shared.contains(&k) };
-    let targets: Vec<&PathBuf> = links.iter().map(|(_, t)| t).filter(|t| !claimed.iter().any(|c| under(&pkey(t), c))).collect();
+    let mut targets: Vec<&PathBuf> = links.iter().map(|(_, t)| t).filter(|t| !claimed.iter().any(|c| under(&pkey(t), c))).collect();
+    // a manager can have more than one folder
+    if !targets.is_empty() {
+        let theirs: HashSet<String> = sources.iter().flat_map(|s| &s.outside).map(|o| canon_key(&o.dir)).collect();
+        targets.retain(|t| !theirs.contains(&pkey(t)));
+    }
     let mut parents: Vec<PathBuf> = Vec::new();
     for t in &targets {
         let Some(p) = t.parent().map(Path::to_path_buf) else { continue };
@@ -1117,8 +1046,9 @@ fn linked(env: &Env, sources: &mut Vec<Source>, links: &[(PathBuf, PathBuf)]) {
 /// Every manager found for the game, read only. Extra readers go in this list (JASM's own format reader is `jasm`).
 fn read_all(env: &Env) -> Vec<Source> {
     const READERS: &[fn(&Env) -> Vec<Source>] = &[
-        jasm, xxmm, zzmm, peaky, wzmm, gmm, gimm, hoyomm, ssi, emmm, fairy, wuwamoma, gbmm, imm_presets,
-        readers::moddeck, readers::eous, readers::butler, readers::nahida, readers::d3dxsm, readers::acgcag, readers::off_folders, settings::hestia,
+        jasm, xxmm, zzmm, peaky, stores::wzmm, gmm, stores::gimm, stores::hoyomm, ssi, emmm, fairy, wuwamoma, gbmm, imm_presets,
+        readers::moddeck, readers::eous, readers::butler, readers::nahida, readers::d3dxsm, readers::acgcag, readers::off_folders,
+        stores::uyujkk, stores::d3dxplus, stores::flairx, hestia::hestia,
     ];
     // managers of .pak mods, for the games that load those (paks.rs); the rest know only 3DMigoto's
     const PAK_READERS: &[fn(&Env) -> Vec<Source>] = &[readers::aurora, readers::by_hand, readers::silverium, readers::spmm];
@@ -1154,7 +1084,7 @@ fn summary(s: &Source) -> OtherManager {
         library: s.library.as_ref().map(|l| l.to_string_lossy().into_owned()),
         inside: s.inside + (s.outside.len() - hidden.len()) as u32,
         outside: hidden.len() as u32,
-        outside_bytes: crate::progress::each(&hidden).map(|o| dir_size(&o.dir)).sum(),
+        outside_bytes: crate::progress::each(&hidden).map(|o| dir_size(&o.dir)).sum::<u64>() + s.presets.iter().filter_map(|p| p.packed.as_ref()).map(|p| p.1).sum::<u64>(),
         presets: s.presets.len() as u32,
         details: 0,
         settings: s.takes.iter().filter(|t| !matches!(t, settings::Take::Args(_))).map(settings::Take::shown).collect(),
@@ -1289,6 +1219,7 @@ fn filled(sc: &Sidecar, e: &ModEntry, meta: &Meta, first: bool, new: bool, m: &c
     if let Some(n) = meta.name.as_ref().filter(|_| first) { if typed || sc.name.trim().is_empty() || sc.name == library::display_folder(&e.folder) { sc.name = n.chars().take(200).collect(); } }
     if sc.notes.is_none() || (typed && meta.notes.is_some()) { sc.notes = meta.notes.clone(); }
     if sc.tags.is_empty() { sc.tags = meta.tags.clone(); }
+    if sc.version.is_none() { sc.version = meta.version.clone(); }
     if meta.favorite { sc.favorite = true; }
     if meta.nsfw { sc.nsfw = true; }
     if sc.character.as_deref().is_none_or(|c| c.trim().is_empty()) {
@@ -1315,7 +1246,8 @@ pub fn import(db: &Shared, game: &str, manager: &str, opts: &MigrateOptions) -> 
     let mode = if src.folder() || src.outside.iter().any(|o| !crate::sandbox::allows(&o.dir)) { Mode::Copy } else { opts.mode };
     if mode == Mode::Copy {
         // copying fills the drive: refuse before the first folder rather than stop halfway
-        let need: u64 = crate::progress::aside(0.05, 0.1, || crate::progress::each(&src.outside).filter(|o| o.shown.is_none()).map(|o| dir_size(&o.dir)).sum());
+        let packed: u64 = src.presets.iter().filter_map(|p| p.packed.as_ref()).map(|p| p.1).sum();
+        let need = packed + crate::progress::aside(0.05, 0.1, || crate::progress::each(&src.outside).filter(|o| o.shown.is_none()).map(|o| dir_size(&o.dir)).sum::<u64>());
         if let Some(free) = crate::platform::free_space(&env.mods).filter(|&f| need > 0 && need + need / 20 + crate::platform::SPARE_BYTES > f) {
             return Err(Error::Invalid(format!(
                 "Not enough free space: copying {}'s mods takes {} and the drive with the Mods folder has {} free. Move them instead, or free some space",
@@ -1329,7 +1261,11 @@ pub fn import(db: &Shared, game: &str, manager: &str, opts: &MigrateOptions) -> 
         return Err(Error::Conflict("Close the game first. Mods can't move while it has them open".into()));
     }
     let takes = std::mem::take(&mut src.takes);
-    let mut out = crate::progress::part(0.1, 1.0, || run(db, &env, src, mode))?;
+    let (unpacked, notes) = crate::progress::aside(0.1, 0.2, || hestia::open_packed(&env, &mut src));
+    let out = crate::progress::part(0.2, 1.0, || run(db, &env, src, mode));
+    for d in unpacked { let _ = fs::remove_dir_all(d); }
+    let mut out = out?;
+    out.notes.extend(notes);
     take_settings(&*lock(db)?, game, takes, opts, &mut out);
     Ok(out)
 }
@@ -1431,6 +1367,26 @@ fn add_preview(pic: &Path, dir: &Path) {
 
 /// Remove a link itself, never what it points to.
 fn remove_link(p: &Path) -> std::io::Result<()> { fs::remove_dir(p).or_else(|_| fs::remove_file(p)) }
+
+/// Lay the files of `over` on the ones a mod has at the same place. A mod whose own folder was a level down has them there.
+fn lay_over(over: &Path, mod_dir: &Path) {
+    for e in walkdir::WalkDir::new(over).follow_links(false).into_iter().flatten().filter(|e| e.file_type().is_file()) {
+        let Ok(rel) = e.path().strip_prefix(over) else { continue };
+        let at = std::iter::once(mod_dir.join(rel)).chain(real_subdirs(mod_dir).into_iter().map(|d| d.join(rel))).find(|p| p.is_file());
+        if let Some(at) = at { let _ = fs::copy(e.path(), at); }
+    }
+}
+
+/// A mod that comes in from a folder of Hestia's while it is off has its files in a box there: up they go, since gachamod turns
+/// a mod off by its folder's name.
+fn out_of_box(mod_dir: &Path) {
+    let own = mod_dir.join(hestia::BOX);
+    for e in fs::read_dir(&own).into_iter().flatten().flatten() {
+        let to = mod_dir.join(e.file_name());
+        if !to.exists() { let _ = fs::rename(e.path(), to); }
+    }
+    let _ = fs::remove_dir(&own);
+}
 
 /// A directory link: a symlink when Windows allows it, else a junction (what the other managers make).
 pub(crate) fn make_link(target: &Path, link: &Path) -> bool {
@@ -1624,7 +1580,7 @@ fn run(db: &Shared, env: &Env, src: Source, mode: Mode) -> Result<MigrateResult>
     // their pictures, when the manager keeps those outside the mod's folder
     let pictures: HashMap<&Path, &Path> = todo.iter().filter_map(|o| Some((o.dir.as_path(), o.preview.as_deref()?))).collect();
     // what is on in Mods now: a mod from a manager's own 3DMigoto that changes the same parts would clash with it
-    let own_loader = (src.folder() || matches!(src.id.as_str(), "d3dxsm" | "acgcag")) && todo.iter().any(|o| o.on && o.shown.is_none());
+    let own_loader = (src.folder() || matches!(src.id.as_str(), "d3dxsm" | "acgcag" | "flairx")) && todo.iter().any(|o| o.on && o.shown.is_none());
     // a part -> the mod that changes it now
     let active: HashMap<String, String> = if own_loader {
         let on: Vec<&Path> = known.iter().filter(|e| e.enabled).map(|e| Path::new(&e.path)).collect();
@@ -1645,9 +1601,10 @@ fn run(db: &Shared, env: &Env, src: Source, mode: Mode) -> Result<MigrateResult>
                     Err(e) => { out.notes.push(format!("Couldn't remove {}'s link {}: {}", src.name, name_of(link), crate::error::io_text(&e))); false }
                 });
                 if !removed { continue; }
+                let clean = !has_ours(&o.dir);
                 let above = to.parent().map_or(Ok(()), fs::create_dir_all).map_err(Error::from);
                 match above.and_then(|_| crate::pack::move_dir(&o.dir, to)) {
-                    Ok(()) => placed.push(Placed { at: to.to_string_lossy().into(), from: o.dir.to_string_lossy().into(), moved: true, link: Some(to.to_string_lossy().into()), ..Default::default() }),
+                    Ok(()) => placed.push(Placed { at: to.to_string_lossy().into(), from: o.dir.to_string_lossy().into(), moved: true, link: Some(to.to_string_lossy().into()), clean, ..Default::default() }),
                     Err(e) => {
                         let _ = make_link(&o.dir, to);
                         out.notes.push(format!("Couldn't move {}: {e}", name_of(&o.dir)));
@@ -1679,7 +1636,12 @@ fn run(db: &Shared, env: &Env, src: Source, mode: Mode) -> Result<MigrateResult>
                 let loose = !packed && !program && !o.dir.is_dir();
                 // bringing a code mod into shape moves files around in it: the manager's own folder stays as it is
                 let mode = if mode == Mode::Move && o.dir.is_dir() && games::def(&env.game).is_some_and(|g| g.paks()) && crate::paks::code::may_be(&o.dir) { Mode::Copy } else { mode };
+                // so does one of Hestia's that is off there
+                let boxed = o.dir.join(hestia::BOX).is_dir();
+                let mode = if o.unpacked || boxed { Mode::Copy } else { mode };
+                let clean = mode == Mode::Move && !has_ours(&o.dir);
                 let done = match mode {
+                    _ if o.unpacked => crate::pack::move_dir(&o.dir, &to),
                     _ if program => crate::paks::code::copy_program(&o.dir, &to).inspect_err(|_| { let _ = fs::remove_dir_all(&to); }),
                     _ if loose => crate::paks::copy_set(&o.dir, &to).inspect_err(|_| { let _ = fs::remove_dir_all(&to); }),
                     _ if packed => unpack(&o.dir, &to).inspect_err(|_| { let _ = fs::remove_dir_all(&to); }),
@@ -1704,11 +1666,13 @@ fn run(db: &Shared, env: &Env, src: Source, mode: Mode) -> Result<MigrateResult>
                             if program { if o.on { lay = crate::paks::code::lay_of(&o.dir); } } else { crate::paks::code::keep_shape(&to, &leaf); }
                             lay.extend(came.iter().filter(|f| !to.join(f).exists()).map(|f| o.dir.join(f).to_string_lossy().into_owned()));
                         }
+                        if boxed { out_of_box(&to); }
+                        if let Some(over) = &o.over { lay_over(over, &to); }
                         if let Some(pic) = &o.preview { add_preview(pic, &to); }
                         // one mod of the manager's with its variants in folders of their own is one here too, like an
                         // install of it: the scan reads gachamod's file, empty so far, as that of a new mod
                         if library::holds_parts(&env.mods, &to, &m) { let _ = fs::write(to.join(crate::model::SIDECAR_FILE), b""); }
-                        placed.push(Placed { at: to.to_string_lossy().into(), from: o.dir.to_string_lossy().into(), moved: mode == Mode::Move && !packed && !loose && !program, lay, ..Default::default() });
+                        placed.push(Placed { at: to.to_string_lossy().into(), from: o.dir.to_string_lossy().into(), moved: mode == Mode::Move && !packed && !loose && !program, lay, clean, ..Default::default() });
                     }
                     Err(e) => out.notes.push(format!("Couldn't {} {}: {e}", if packed { "unpack" } else if mode == Mode::Move { "move" } else { "copy" }, leaf)),
                 }
@@ -1833,10 +1797,21 @@ fn run(db: &Shared, env: &Env, src: Source, mode: Mode) -> Result<MigrateResult>
         }
     });
 
-    // pictures the player gave mods that are in Mods, kept in the manager's own folder
+    // pictures the player gave mods, or picked for them
+    let root = canon_key(&env.mods);
     for (refs, pic) in &src.pictures {
-        let Some(e) = r.find_all(refs).first().and_then(|(id, _)| list.iter().find(|e| &e.id == id && e.preview.is_none())) else { continue };
+        let Some(e) = r.find_all(refs).first().and_then(|(id, _)| list.iter().find(|e| &e.id == id)) else { continue };
         let Some(ext) = library::preview_ext(&name_of(pic)) else { continue };
+        // one that came in just now has the picture in its own folder
+        let inside = placed.iter().find(|p| p.id == e.id).and_then(|p| Some(Path::new(&p.at).join(pic.strip_prefix(&p.from).ok()?)));
+        let pic = inside.as_ref().filter(|p| p.is_file()).unwrap_or(pic);
+        if let Some(now) = &e.preview {
+            // the mod shows another picture: the player's own is the one to see. Not in a folder that is the manager's
+            let same = pkey(Path::new(now)) == pkey(pic) || fs::read(now).is_ok_and(|a| fs::read(pic).is_ok_and(|b| a == b));
+            if same || e.custom_preview || !under(&canon_key(Path::new(&e.path)), &root) { continue; }
+            if fs::metadata(pic).is_ok_and(|m| m.is_file()) && library::set_preview_file(&d, game, &e.id, pic).is_ok() { out.undo.covers.push(e.id.clone()); }
+            continue;
+        }
         let to = Path::new(&e.path).join(format!("preview.{ext}"));
         if fs::metadata(pic).is_ok_and(|m| m.is_file() && m.len() <= 32 << 20) && !to.exists() && fs::copy(pic, &to).is_ok() { out.undo.pictures.push(to.to_string_lossy().into()); }
     }
@@ -1988,6 +1963,13 @@ fn placed_now(d: &Db, game: &str, p: &Placed) -> PathBuf {
     match listed.as_slice() { [one] if p.others.is_empty() => one.clone(), _ => PathBuf::from(&p.at) }
 }
 
+/// gachamod's own files in a mod's folder, or in the ones of its variants.
+fn ours(dir: &Path) -> Vec<PathBuf> {
+    walkdir::WalkDir::new(dir).max_depth(4).follow_links(false).into_iter().flatten().filter(|e| e.file_type().is_file() && e.file_name() == crate::model::SIDECAR_FILE).map(|e| e.into_path()).collect()
+}
+fn has_ours(dir: &Path) -> bool { !ours(dir).is_empty() }
+fn take_ours(dir: &Path) { for f in ours(dir) { let _ = fs::remove_file(f); } }
+
 /// Remove the copy of a shared folder, unless a mod still beside it loads files from it: its files that are the same as
 /// the manager's, then the folders left empty.
 fn remove_shared(copy: &Path, from: &Path) {
@@ -2016,6 +1998,8 @@ pub fn undo(db: &Shared, data_dir: &Path, u: &MigrateUndo) -> Result<Vec<String>
         forget_done(&d, u);
         settings::undo(&d, game, &u.settings, &mut notes);
         for id in &u.profiles { let _ = crate::progress::aside(0.0, 0.0, || profiles::delete(&d, *id)); }
+        // before the details: these say which picture was the mod's own
+        for id in &u.covers { let _ = library::clear_preview(&d, game, id); }
         // the newest first: a mod two of the manager's files told about is written twice
         for b in u.sidecars.iter().rev() {
             if let Ok(e) = library::get(&d, game, &b.sidecar.id) {
@@ -2042,8 +2026,16 @@ pub fn undo(db: &Shared, data_dir: &Path, u: &MigrateUndo) -> Result<Vec<String>
         }
         crate::progress::part(0.1, 0.8, || {
             if !copies.is_empty() {
-                let removed = crate::progress::share(0, trashed, all, || library::remove(&d, data_dir, game, &copies, "removed"));
-                if let Err(e) = removed { notes.push(format!("Couldn't remove some copies: {e}")); }
+                let _ = crate::progress::share(0, trashed, all, || library::remove(&d, data_dir, game, &copies, "removed"));
+                // another program (a virus scanner) can hold a folder for a moment: those get a second turn, and what stays is said
+                let stayed: Vec<String> = copies.iter().filter(|id| library::get(&d, game, id).is_ok_and(|e| Path::new(&e.path).is_dir())).cloned().collect();
+                if !stayed.is_empty() {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    match crate::progress::aside(0.0, 0.0, || library::remove(&d, data_dir, game, &stayed, "removed")) {
+                        Ok(c) => notes.extend(c.notes),
+                        Err(e) => notes.push(format!("Couldn't remove some copies: {e}")),
+                    }
+                }
                 // the folder that held several, when nothing is left in it
                 for p in copied().filter(|p| !p.others.is_empty()) { let _ = fs::remove_dir(&p.at); }
             }
@@ -2064,7 +2056,7 @@ pub fn undo(db: &Shared, data_dir: &Path, u: &MigrateUndo) -> Result<Vec<String>
                     if Path::new(&e.path) != was && !was.exists() { let _ = fs::rename(&e.path, &was); }
                 }
                 match crate::pack::move_dir(&now, &from) {
-                    Ok(()) => { crate::paks::as_it_lay(&from, &p.lay); if p.link.is_some() && !make_link(&from, &now) { notes.push(format!("Moved {} back, but couldn't link it into Mods again", name_of(&from))); } }
+                    Ok(()) => { crate::paks::as_it_lay(&from, &p.lay); if p.clean { take_ours(&from); } if p.link.is_some() && !make_link(&from, &now) { notes.push(format!("Moved {} back, but couldn't link it into Mods again", name_of(&from))); } }
                     Err(e) => notes.push(format!("Couldn't move {} back: {e}", name_of(&now))),
                 }
             });
@@ -2828,26 +2820,22 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
-    #[cfg(windows)]
     #[test]
     fn hoyomm_store_and_playlists() {
         let root = temp("hoyo");
         let (db, env) = setup("zzz", &root);
         let store = root.join("HMMStore");
-        mod_at(&store.join("ZZZ/Ellen/Maid"));
+        mod_at(&store.join("ZZZ/Ellen/Maid/Maid"));
         mod_at(&env.mods.join("3_Maid"));
         let cache = root.join("Local/HoyoModManagerGo/cache");
         fs::create_dir_all(cache.join("rosedb_basic")).unwrap();
-        let mut seg = b"\x00\x01root_mod_dir\x10".to_vec();
-        seg.extend_from_slice(store.to_string_lossy().as_bytes());
-        seg.extend_from_slice(b"\x00\x00");
-        fs::write(cache.join("rosedb_basic/000000001.SEG"), seg).unwrap();
+        fs::write(cache.join("rosedb_basic/000000001.SEG"), crate::fixtures::rosedb(&[("root_mod_dir", Some(&store.to_string_lossy()))])).unwrap();
         let c = Connection::open(cache.join("hmm.db")).unwrap();
         c.execute_batch("
             CREATE TABLE mod (id INTEGER PRIMARY KEY, fname TEXT, game INTEGER, char_name TEXT, char_id INTEGER, selected BOOLEAN, preview_images TEXT, gb_id INTEGER, mod_link TEXT, gb_file_name TEXT, gb_download_link TEXT);
             CREATE TABLE playlist (id INTEGER PRIMARY KEY, playlist_name TEXT, game INTEGER);
             CREATE TABLE playlist_mod_cross_ref (playlist_id INTEGER, mod_id INTEGER, PRIMARY KEY (playlist_id, mod_id));
-            INSERT INTO mod (id, fname, game, char_name, gb_id) VALUES (3, 'Maid', 3, 'Ellen', 99);
+            INSERT INTO mod (id, fname, game, char_name, selected, gb_id) VALUES (3, 'Maid', 3, 'Ellen', 1, 99);
             INSERT INTO playlist VALUES (1, 'Night', 3);
             INSERT INTO playlist_mod_cross_ref VALUES (1, 3);
         ").unwrap();

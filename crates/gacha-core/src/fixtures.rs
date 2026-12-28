@@ -28,6 +28,8 @@ use std::path::{Path, PathBuf};
 mod managers;
 mod paks;
 #[cfg(test)]
+pub(crate) use managers::rosedb;
+#[cfg(test)]
 pub(crate) use paks::{set, utoc};
 
 /// A manager the fixtures can fake, and the games it serves.

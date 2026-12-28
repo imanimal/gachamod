@@ -11,6 +11,7 @@ import { library } from "./api/library";
 import { queue, type InstallMeta, type QueueItem, type QueueRequest } from "./api/online";
 import { currentGame, emitApp } from "./store";
 import { HOLD, joins, tied, track } from "./activity";
+import { background } from "./clickWait";
 import { localJob } from "./progress";
 import { doneHint } from "../shell/hints";
 import { hasEditions, rightEdition, sameEdition } from "./editions";
@@ -201,8 +202,12 @@ const getJson = (url: string, signal?: AbortSignal): Promise<unknown> => tied(as
 
 const notHere = () => Object.assign(new Error(t("gachamod doesn't have this mod.")), { notFound: true });
 
+/** How often GameBanana was asked in this session. */
+let questions = 0;
+
 async function askJson(url: string, signal?: AbortSignal): Promise<unknown> {
   if (isBlockedLink(url)) throw notHere();
+  questions++;
   await acquire(signal);
   try {
     for (let attempt = 0; ; attempt++) {
@@ -708,21 +713,45 @@ const SORT_CMP: Partial<Record<GbSort, (a: GbCard, b: GbCard) => number>> = {
   views: (a, b) => b.views - a.views,
 };
 
-/** Mods by any of these members in one game, merged and sorted (up to 50 newest-or-best each, in one go). For "only
- *  creators you follow" and Home's strip. Members GameBanana fails to answer for are skipped. */
-export async function listByCreators(ids: number[], q: Omit<ListQuery, "page" | "submitterId">): Promise<ListResult> {
+/** Creators asked for at a time. The first QUICK come as fast as GameBanana answers, the others keep to EVERY ms a group: after about
+ *  1,000 questions in 5 minutes GameBanana answers nobody on this PC for 10. */
+const CREATORS_AT_ONCE = 8, CREATORS_QUICK = 64, CREATORS_EVERY = 3_000;
+
+/** Mods by any of these members in one game (up to 50 newest-or-best each), a few members at a time, each group as soon as it is here, for
+ *  "only creators you follow" and Home's strip. `failed`: why GameBanana didn't answer for some of a group. `stopped`: for none of it, so
+ *  the rest isn't asked for. */
+export async function* creatorPages(ids: number[], q: Omit<ListQuery, "page" | "submitterId">): AsyncGenerator<{ items: GbCard[]; failed: unknown; stopped: boolean }> {
   const sort = q.sort ?? "newest";
   const days = WINDOW_DAYS[sort];
   const fetchSort: GbSort = days ? "newest" : sort;
-  const lists = await Promise.allSettled(ids.slice(0, 60).map((id) => rawPage({ ...q, page: 1, search: undefined, perPage: 50, submitterId: id }, fetchSort, 1)));
-  if (lists.length && lists.every((l) => l.status === "rejected")) throw (lists[0] as PromiseRejectedResult).reason;
-  let items = lists.flatMap((l) => (l.status === "fulfilled" ? l.value.items : []));
-  const text = q.search?.trim().toLowerCase();
-  if (text) { const words = text.split(/\s+/); items = items.filter((c) => cardHasWords(c, words)); }
-  if (days) { const since = Date.now() / 1000 - days * 86400; items = items.filter((c) => c.added >= since); }
+  const words = q.search?.trim().toLowerCase().split(/\s+/).filter(Boolean) ?? [], since = days ? Date.now() / 1000 - days * 86400 : 0;
   const seen = new Set<number>();
-  items = items.filter((c) => (seen.has(c.id) ? false : (seen.add(c.id), true)));
-  items.sort(SORT_CMP[sort] ?? ((a, b) => attention(b) - attention(a)));
+  for (let i = 0; i < ids.length; i += CREATORS_AT_ONCE) {
+    const began = Date.now(), asked = questions;
+    const ask = () => Promise.allSettled(ids.slice(i, i + CREATORS_AT_ONCE).map((id) => rawPage({ ...q, page: 1, search: undefined, perPage: 50, submitterId: id }, fetchSort, 1)));
+    // once the first are on screen, what was pressed has its answer
+    const lists = await (i ? background(ask) : ask());
+    if (q.signal?.aborted) throw abortError();
+    const items = lists.flatMap((l) => (l.status === "fulfilled" ? l.value.items : [])).filter((c) => !seen.has(c.id) && !!seen.add(c.id) && c.added >= since && (!words.length || cardHasWords(c, words)));
+    const bad = lists.filter((l) => l.status === "rejected"), stopped = bad.length === lists.length;
+    yield { items, failed: bad[0]?.reason ?? null, stopped };
+    if (stopped) return;
+    // what was read a moment ago asks nothing
+    if (i + CREATORS_AT_ONCE >= CREATORS_QUICK && i + CREATORS_AT_ONCE < ids.length && questions > asked) await pause(Math.max(0, began + CREATORS_EVERY - Date.now()), q.signal);
+  }
+}
+
+/** The cards in a sort's order. */
+export function inOrder(cards: GbCard[], sort: GbSort): GbCard[] { return [...cards].sort(SORT_CMP[sort] ?? ((a, b) => attention(b) - attention(a))); }
+
+/** `creatorPages`, all in one list. Members GameBanana fails to answer for are skipped. */
+export async function listByCreators(ids: number[], q: Omit<ListQuery, "page" | "submitterId">): Promise<ListResult> {
+  const lists: GbCard[][] = [];
+  for await (const p of creatorPages(ids, q)) {
+    if (p.stopped && !lists.length) throw p.failed;
+    lists.push(p.items);
+  }
+  const items = inOrder(lists.flat(), q.sort ?? "newest");
   return { items, total: items.length, complete: true };
 }
 
@@ -1914,7 +1943,8 @@ export function buildRequest(game: GameId, mod: GbMod, file: GbFile, replaces?: 
   return {
     game, gbModId: mod.id, fileId: file.id, url: file.downloadUrl, fileName: file.name, size: file.size, md5: file.md5,
     alternates: alternates.filter((f) => f.id !== file.id && !f.flagged).slice(0, MAX_ALTERNATES).map(alt),
-    then: then.map(alt),
+    // most go into the mod. One that draws by itself (a texture of the hair) stands beside it, under a name of its own
+    then: then.map((f) => ({ ...alt(f), name: t("{name} (fix)", { name: mod.name }) })),
     main: alternates.length || replaces ? null : overMain(mod, file, alt),
     swap: swap && !!replaces,
     thumb: imageAt(first, 220) ?? null,

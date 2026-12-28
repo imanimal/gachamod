@@ -79,7 +79,7 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     matches!((parse_version(latest), parse_version(current)), (Some(l), Some(c)) if l > c)
 }
 
-/// The Latest release is an update for this copy: its version is any other version, higher or lower.
+/// The Latest release has another version than this copy, higher or lower. That decides only where the feed names no build.
 pub fn is_update(latest: &str, current: &str) -> bool {
     let norm = |s: &str| s.trim().trim_start_matches(['v', 'V']).to_string();
     norm(latest) != norm(current)
@@ -100,7 +100,7 @@ impl Kind {
 }
 
 /// The `gachamod` object scripts/release.mjs writes into latest.json next to Tauri's fields, which Tauri ignores:
-/// `"gachamod": { "kind": "next" | "fix" | "revert", "force": false, "published": 1764950400 }`.
+/// `"gachamod": { "kind": "next" | "fix" | "revert", "force": false, "published": 1764950400, "build": 7 }`.
 /// Anything missing or unreadable reads as not given (older releases have no such object).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Meta {
@@ -109,6 +109,8 @@ pub struct Meta {
     pub force: bool,
     /// When the release became the one to run, in unix seconds.
     pub published: Option<i64>,
+    /// Which build it is (`crate::BUILD`). Releases before 2026-12-27 have none and go by their version.
+    pub build: Option<u32>,
 }
 
 impl Meta {
@@ -119,22 +121,33 @@ impl Meta {
             kind: m.get("kind").and_then(|k| k.as_str()).and_then(Kind::parse),
             force: m.get("force").and_then(|f| f.as_bool()).unwrap_or(false),
             published: m.get("published").and_then(|p| p.as_i64()),
+            build: m.get("build").and_then(|b| b.as_u64()).and_then(|b| b.try_into().ok()),
         }
     }
 
-    /// This release is one for a copy running `current`. A lower version only when the feed says it goes back: a newer
-    /// gachamod that somebody installed by hand (a test release, which isn't Latest) isn't pulled back to the last one.
-    pub fn moves(&self, latest: &str, current: &str) -> bool {
-        is_update(latest, current) && !(is_newer(current, latest) && matches!(self.kind, Some(Kind::Next | Kind::Fix)))
+    /// This release is one for a copy running `build` of `current`: a newer build, whatever its version is called. An older one only
+    /// when the feed says it goes back: a newer gachamod that somebody installed by hand (a test release, which isn't Latest) isn't
+    /// pulled back to the last one.
+    pub fn moves(&self, latest: &str, current: &str, build: u32) -> bool {
+        match self.build {
+            Some(b) => b > build || (b < build && self.kind == Some(Kind::Revert)),
+            None => is_update(latest, current) && !(is_newer(current, latest) && matches!(self.kind, Some(Kind::Next | Kind::Fix))),
+        }
+    }
+
+    /// (it is newer than this copy, it is older)
+    fn side(&self, latest: &str, current: &str, build: u32) -> (bool, bool) {
+        match self.build { Some(b) => (b > build, b < build), None => (is_newer(latest, current), is_newer(current, latest)) }
     }
 
     /// The kind to show on a copy running `current`. Without one in the feed, a lower version is a revert. A revert
     /// to a version higher than this copy (one that missed updates) still moves it forward, so it reads as one.
-    pub fn kind_for(&self, latest: &str, current: &str) -> Kind {
+    pub fn kind_for(&self, latest: &str, current: &str, build: u32) -> Kind {
+        let (newer, older) = self.side(latest, current, build);
         match self.kind {
-            Some(Kind::Revert) if is_newer(latest, current) => Kind::Next,
+            Some(Kind::Revert) if newer => Kind::Next,
             Some(k) => k,
-            None if is_newer(current, latest) => Kind::Revert,
+            None if older => Kind::Revert,
             None => Kind::Next,
         }
     }
@@ -182,7 +195,7 @@ pub struct UpdateCheck {
     pub current: String,
     /// The update feed answered.
     pub reachable: bool,
-    /// The Latest release has another version than this copy, higher or lower.
+    /// The Latest release is another one than this copy. Its version can be the same.
     pub available: bool,
     /// That version is downloaded and checked: it installs when gachamod closes, or right away on Restart.
     pub ready: bool,
@@ -228,12 +241,26 @@ mod tests {
     fn a_newer_copy_installed_by_hand_stays() {
         let feed = |kind| Meta { kind, ..Meta::default() };
         for k in [Kind::Next, Kind::Fix] {
-            assert!(!feed(Some(k)).moves("1.0.0-alpha.3", "1.0.0-alpha.4"), "{k:?}");
-            assert!(feed(Some(k)).moves("1.0.0-alpha.4", "1.0.0-alpha.3"), "{k:?}");
+            assert!(!feed(Some(k)).moves("1.0.0-alpha.3", "1.0.0-alpha.4", 5), "{k:?}");
+            assert!(feed(Some(k)).moves("1.0.0-alpha.4", "1.0.0-alpha.3", 5), "{k:?}");
         }
-        assert!(feed(Some(Kind::Revert)).moves("1.0.0-alpha.3", "1.0.0-alpha.4"), "a release that was taken back");
-        assert!(feed(None).moves("1.0.0-alpha.3", "1.0.0-alpha.4"), "older feeds say nothing about it");
-        assert!(!feed(Some(Kind::Revert)).moves("1.0.0-alpha.4", "1.0.0-alpha.4"));
+        assert!(feed(Some(Kind::Revert)).moves("1.0.0-alpha.3", "1.0.0-alpha.4", 5), "a release that was taken back");
+        assert!(feed(None).moves("1.0.0-alpha.3", "1.0.0-alpha.4", 5), "older feeds say nothing about it");
+        assert!(!feed(Some(Kind::Revert)).moves("1.0.0-alpha.4", "1.0.0-alpha.4", 5));
+    }
+
+    /// The owner (2026-12-27): the version is "public facing" and "what i want it to be", and updates go by a hidden id.
+    #[test]
+    fn the_build_decides_and_the_version_is_only_a_name() {
+        let feed = |build, kind| Meta { build: Some(build), kind: Some(kind), ..Meta::default() };
+        for latest in ["1.0.0", "0.9.0", "2.0.0"] {
+            assert!(feed(6, Kind::Next).moves(latest, "1.0.0", 5), "{latest}: a newer build");
+            assert!(!feed(5, Kind::Next).moves(latest, "1.0.0", 5), "{latest}: this one");
+            assert!(!feed(4, Kind::Next).moves(latest, "1.0.0", 5), "{latest}: an older one");
+            assert!(feed(4, Kind::Revert).moves(latest, "1.0.0", 5) && !feed(5, Kind::Revert).moves(latest, "1.0.0", 5), "{latest}: going back");
+            assert_eq!([feed(6, Kind::Next), feed(4, Kind::Revert), feed(6, Kind::Revert)].map(|m| m.kind_for(latest, "1.0.0", 5)), [Kind::Next, Kind::Revert, Kind::Next], "{latest}");
+        }
+        assert!(crate::BUILD > 0 && crate::build_id().ends_with(&format!("+{}", crate::BUILD)));
     }
 
     #[test]
@@ -241,21 +268,22 @@ mod tests {
         let feed = serde_json::json!({
             "version": "1.0.0-alpha", "notes": "", "pub_date": "2026-12-05T00:00:00Z",
             "platforms": { "windows-x86_64": { "signature": "s", "url": "https://example.com/a.exe" } },
-            "gachamod": { "kind": "revert", "force": true, "published": 1764950400 },
+            "gachamod": { "kind": "revert", "force": true, "published": 1764950400, "build": 7 },
         });
         let m = Meta::from_feed(&feed);
-        assert_eq!(m, Meta { kind: Some(Kind::Revert), force: true, published: Some(1764950400) });
-        assert_eq!(m.kind_for("1.0.0-alpha", "1.0.1"), Kind::Revert);
-        assert_eq!(m.kind_for("1.0.0-alpha", "0.1.1-beta.23"), Kind::Next, "a copy that missed updates moves forward");
+        assert_eq!(m, Meta { kind: Some(Kind::Revert), force: true, published: Some(1764950400), build: Some(7) });
+        let m = Meta { build: None, ..m };
+        assert_eq!(m.kind_for("1.0.0-alpha", "1.0.1", 5), Kind::Revert);
+        assert_eq!(m.kind_for("1.0.0-alpha", "0.1.1-beta.23", 5), Kind::Next, "a copy that missed updates moves forward");
 
         let old = Meta::from_feed(&serde_json::json!({ "version": "0.1.1" }));
         assert_eq!(old, Meta::default());
-        assert_eq!(old.kind_for("0.1.0", "0.2.0"), Kind::Revert);
-        assert_eq!(old.kind_for("0.3.0", "0.2.0"), Kind::Next);
+        assert_eq!(old.kind_for("0.1.0", "0.2.0", 5), Kind::Revert);
+        assert_eq!(old.kind_for("0.3.0", "0.2.0", 5), Kind::Next);
 
         let odd = Meta::from_feed(&serde_json::json!({ "gachamod": { "kind": "sideways", "force": "yes" } }));
         assert_eq!(odd, Meta::default());
-        assert_eq!(Meta { kind: Some(Kind::Fix), ..Meta::default() }.kind_for("0.9.0", "1.0.0"), Kind::Fix);
+        assert_eq!(Meta { kind: Some(Kind::Fix), ..Meta::default() }.kind_for("0.9.0", "1.0.0", 5), Kind::Fix);
     }
 
     #[test]

@@ -303,6 +303,16 @@ describe("the yes for what the window asks about", () => {
       expect((await ok("downloads pick", [String(waiting[0]!.download), "1"])).text).toContain("Installed Three looks");
       expect(await mods()).toBe(before + 1);
     } finally { chance.mockRestore(); }
+    // the same file once more: nothing goes in, and the answer says so
+    vi.spyOn(Math, "random").mockReturnValue(0.9);
+    expect((await ok("install", ["C:\\Downloads\\Red hat.zip"])).text).toMatch(/^Installed Red hat/);
+    const again = await ok("install", ["C:\\Downloads\\Red hat.zip"]), hat = (await library.list("zzz")).find((m) => m.name === "Red hat")!;
+    expect(again.text).toBe(`Red hat is in Mods already, with the same files. --again installs it once more. id: ${hat.id}`);
+    expect(again.data).toMatchObject({ installed: [], already: { id: hat.id } });
+    expect(await mods()).toBe(before + 2);
+    expect((await ok("install", ["C:\\Downloads\\Red hat.zip"], { again: true })).text).toMatch(/^Installed Red hat/);
+    expect(await mods()).toBe(before + 3);
+    vi.mocked(Math.random).mockRestore();
     // through call neither a file nor a link gets in without these questions
     for (const [cmd, a] of [["install_local", { game: "zzz", paths: ["C:\\x.zip"], choose: [] }], ["queue_add", { req: { game: "zzz", url: "https://example.com/x.zip" } }]] as const) {
       expect(await run("call", [cmd], { with: a }), cmd).toMatchObject({ say: "failed", why: "arguments", text: expect.stringContaining("gachamod-cli install") as unknown });

@@ -266,6 +266,7 @@ const EXACT: Record<string, Desc> = {
   foreign_import: [t("Bringing in what another manager saved"), HOLD.disk],
   foreign_undo: [t("Undoing the import"), HOLD.disk],
   keys_rebind: [t("Changing a mod's key"), HOLD.disk],
+  keys_rebind_many: [t("Changing a mod's key"), HOLD.disk],
   keys_set_off: [t("Changing a mod's key"), HOLD.disk],
   keys_put_back: [t("Putting back a mod's keys"), HOLD.disk],
   keys_on_screen: [t("Changing when mods' toggles work"), HOLD.disk],
@@ -360,7 +361,7 @@ const PREFIX: Array<[string, Desc]> = [
 ];
 
 /** Commands that run in the background where nobody waits on them (usage counts, log lines): they show nowhere. */
-const NOBODY_WAITS = new Set(["telemetry_events", "log_write", "report_ui_error", "render_events", "game_check_saved", "game_check_menu", "save_look", "first_screen_save", "keylist_names", "keylist_values", "keylist_starts", "profile_stays_on",
+const NOBODY_WAITS = new Set(["telemetry_events", "log_write", "report_ui_error", "render_events", "game_check_saved", "game_check_menu", "save_look", "first_screen_next", "first_screen_save", "keylist_names", "keylist_values", "keylist_starts", "profile_stays_on",
   // a toggle in the menu over the game shows the new look at once, and more clicks on it count (screens/ingame/toggles.ts)
   "overlay_toggle", "overlay_clicked"]);
 /** Commands that wait on the person (a drag out of the window) or read something along the way, and so never count as

@@ -89,7 +89,9 @@ fn is_one(m: &FakeMod, key: &str) -> bool {
         "imm" | "d3dxsm" | "acgcag" => true,
         // the ones that are on lie in Mods already, as copies with nothing of the manager's in them
         // off, so in the manager's own folder
-        "hoyomm" | "modswapper" | "efmimm" | "modmanager" | "butler" | "linked" => !m.on,
+        "hoyomm" | "modswapper" | "modmanager" | "butler" | "linked" | "uyujkk" => !m.on,
+        // what it installed from GameBanana says so in its folder
+        "efmimm" => !m.on || m.gb.is_some(),
         k if k.starts_with(loaders::ID) => true,
         _ => false,
     }
@@ -152,7 +154,11 @@ fn bring_in(f: &Fx, id: &str, can: Can, profiles: &[(&str, usize)]) {
     assert!(!res.notes.iter().any(|n| n.contains("Couldn't")), "{id}: {:?}", res.notes);
     check(f, can, id);
     for (name, n) in profiles { has_profile(f, name, *n); }
-    assert_eq!(snapshot(&watch), kept, "{id} changed the other manager's files");
+    // (what gachamod learned about a mod that is linked goes in its own file there, which Undo puts back)
+    let theirs = |mut all: BTreeMap<String, Vec<u8>>| { all.retain(|p, _| !p.ends_with(crate::model::SIDECAR_FILE)); all };
+    let (now, was) = (theirs(snapshot(&watch)), theirs(kept.clone()));
+    let changed: Vec<&String> = now.keys().chain(was.keys()).filter(|p| now.get(*p) != was.get(*p)).collect();
+    assert!(changed.is_empty(), "{id} changed the other manager's files: {changed:?}");
 
     let (left, said) = crate::progress::counted(|| undo(&f.db, &f.root.join("data"), &res.undo).unwrap());
     assert_eq!(said, mods(res.undo.placed.len()), "{id}: mods counted on the way back");
@@ -166,6 +172,30 @@ fn bring_in(f: &Fx, id: &str, can: Can, profiles: &[(&str, usize)]) {
 fn jasm() {
     let f = fx("jasm", "gi");
     bring_in(&f, "jasm", ALL, &[("Daily", on_count(&f)), ("Alt looks", 4)]);
+}
+
+/// Undo said nothing while copies stayed, seen when a program held their folders for a moment (2026-12-27).
+#[test]
+#[cfg(windows)]
+fn undo_says_what_another_program_holds() {
+    use std::os::windows::fs::OpenOptionsExt;
+    for lets_go in [true, false] {
+        let f = fx("wzmm", "zzz");
+        library::scan(&f.db, &f.env.game).unwrap();
+        let before = entries(&f).len();
+        let src = read_all(&f.env).into_iter().find(|s| s.id == "wzmm").unwrap();
+        let res = run(&f.db, &f.env, src, Mode::Copy).unwrap();
+        let copy = entries(&f).into_iter().find(|e| res.undo.placed.iter().any(|p| !p.moved && p.id == e.id)).unwrap();
+        let ini = walkdir::WalkDir::new(&copy.path).into_iter().flatten().find(|x| x.file_type().is_file()).unwrap();
+        let held = fs::OpenOptions::new().read(true).share_mode(0).open(ini.path()).unwrap();
+        // longer than the tries for one folder take
+        let other = lets_go.then(|| std::thread::spawn({ let h = held.try_clone().unwrap(); move || { std::thread::sleep(std::time::Duration::from_millis(800)); drop(h); } }));
+        let held = if lets_go { drop(held); None } else { Some(held) };
+        let left = undo(&f.db, &f.root.join("data"), &res.undo).unwrap();
+        if let Some(t) = other { t.join().unwrap(); }
+        assert_eq!((left.iter().filter(|n| n.contains(&copy.name)).count(), entries(&f).len() - before), if lets_go { (0, 0) } else { (1, 1) }, "{left:?}");
+        drop(held);
+    }
 }
 
 #[test]
@@ -189,7 +219,7 @@ fn peaky() {
 #[test]
 fn wzmm() {
     let f = fx("wzmm", "zzz");
-    bring_in(&f, "wzmm", NO_LINKS, &[("Squad", 5)]);
+    bring_in(&f, "wzmm", ALL, &[("Squad", 5)]);
 }
 
 #[test]
@@ -205,7 +235,6 @@ fn gimm() {
     bring_in(&f, "gimm", NO_LINKS, &[]);
 }
 
-#[cfg(windows)]
 #[test]
 fn hoyomodmanagergo() {
     let f = fx("hoyomm", "zzz");
@@ -227,8 +256,7 @@ fn emmm() {
 
 #[test]
 fn fairys_secret_folder() {
-    let mut f = fx("fairy", "zzz");
-    f.env.picked = f.files.first().cloned();
+    let f = fx("fairy", "zzz");
     bring_in(&f, "fairy", ALL, &[("Daily", on_count(&f))]);
 }
 
@@ -297,10 +325,34 @@ fn acgcag() {
 
 #[test]
 fn folders_of_off_mods() {
-    for (key, game) in [("modswapper", "gi"), ("efmimm", "ef"), ("modmanager", "gi")] {
-        let f = fx(key, game);
-        bring_in(&f, key, NO_LINKS, &[]);
-    }
+    let f = fx("modswapper", "gi");
+    bring_in(&f, "modswapper", NO_LINKS, &[("Daily", on_count(&f))]);
+    bring_in(&fx("efmimm", "ef"), "efmimm", ALL, &[]);
+    bring_in(&fx("modmanager", "gi"), "modmanager", NO_LINKS, &[]);
+}
+
+#[test]
+fn flairx() {
+    let f = fx("flairx", "gi");
+    bring_in(&f, "flairx", ALL, &[("Daily", on_count(&f))]);
+}
+
+#[test]
+fn hestia() {
+    let f = fx("hestia", "ef");
+    bring_in(&f, "hestia", ALL, &[("Home", on_count(&f)), ("Travel", 3)]);
+}
+
+#[test]
+fn d3dxskinmanage_plus() {
+    let f = fx("d3dxplus", "gi");
+    bring_in(&f, "d3dxplus", ALL, &[("Daily", on_count(&f))]);
+}
+
+#[test]
+fn integrated_mod_manager_by_uyujkk() {
+    let f = fx("uyujkk", "zzz");
+    bring_in(&f, "uyujkk", ALL, &[("Daily", on_count(&f))]);
 }
 
 #[test]
@@ -325,12 +377,10 @@ fn links_to_another_managers_folder() {
 /// Managers whose details sit in each mod folder: the scan alone brings them in, and writes nothing of theirs.
 #[test]
 fn per_mod_files() {
-    for (key, game) in [("flairx", "gi"), ("hestia", "ef"), ("d3dxplus", "gi")] {
-        let mut f = fx(key, game);
+    for (key, game) in [("flairx", "gi"), ("jasm", "gi"), ("fairy", "zzz")] {
+        let f = fx(key, game);
         let kept = snapshot(&f.files);
         library::scan(&f.db, game).unwrap();
-        // d3dxSkinManage-Plus: only the mods it deployed are in Mods; the rest stay packed in its library
-        if key == "d3dxplus" { f.list.retain(|m| m.on); }
         check(&f, ALL, key);
         assert_eq!(snapshot(&f.files), kept, "{key}");
     }
@@ -360,8 +410,7 @@ fn a_mod_with_variants_comes_in_like_any_other() {
         let all = |variants: bool| {
             let mut list = fixtures::catalog(game);
             for m in &mut list { m.variants &= variants; }
-            let mut f = fx_of(key, game, list);
-            if key == "fairy" { f.env.picked = f.files.first().cloned(); }
+            let f = fx_of(key, game, list);
             library::scan(&f.db, game).unwrap();
             if let Some(src) = read_all(&f.env).into_iter().find(|s| s.id == key) { run(&f.db, &f.env, src, Mode::Copy).unwrap(); }
             f
@@ -428,16 +477,12 @@ fn no_reload_mod_manager_moves_its_mods() {
 fn every_fixture_is_found() {
     for m in fixtures::managers() {
         let game = m.games[0];
-        let mut f = fx(m.key, game);
-        if m.key == "fairy" { f.env.picked = f.files.first().cloned(); }
+        let f = fx(m.key, game);
         let all = read_all(&f.env);
         let found = match m.key {
             "imm" => all.iter().any(|s| s.id == "imm") || !crate::imm::detect_in(&f.db.lock().unwrap(), Some(&fixtures::local(&f.root).join("Integrated Mod Manager (IMM)"))).games.is_empty(),
             "nrmm" => !crate::nrmm::detect(&f.db.lock().unwrap()).unwrap().games.is_empty(),
-            "flairx" | "hestia" | "d3dxplus" => true,
             "loader" => crate::sandbox::with_root(&f.root, || detect(&f.db, game, None).unwrap()).iter().any(|m| m.folder),
-            // its settings are searched for a path with a drive letter, which the fixture only has on Windows
-            "hoyomm" if !cfg!(windows) => true,
             k => all.iter().any(|s| s.id == k),
         };
         assert!(found, "{} ({game}) not found: {:?}", m.key, all.iter().map(|s| &s.id).collect::<Vec<_>>());

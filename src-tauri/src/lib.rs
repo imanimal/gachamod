@@ -247,7 +247,7 @@ pub fn run() {
             // SYSTEM: gachamod's own log, and a crash file for every panic
             let logs_dir = gacha_core::logs::init(&data_dir);
             gacha_core::logs::catch_panics(env!("CARGO_PKG_VERSION"));
-            gacha_core::logs::started(env!("CARGO_PKG_VERSION"));
+            gacha_core::logs::started(&format!("{} (build {})", gacha_core::APP_VERSION, gacha_core::BUILD));
             // SYSTEM: Reset gachamod left a note: start over before anything opens the database
             match gacha_core::reset::finish(&data_dir) {
                 Ok(Some(old)) => gacha_core::logs::info(format!("Started over. The old data is in {}", old.display())),
@@ -457,6 +457,7 @@ pub fn run() {
             start::start_done,
             firstscreen::first_screen_off,
             firstscreen::first_screen_since,
+            firstscreen::first_screen_next,
             firstscreen::first_screen_save,
             commands::common::app_info,
             commands::common::settings_get,
@@ -647,6 +648,7 @@ pub fn run() {
             commands::migrate::migrate_download,
             commands::modtools::keys_list,
             commands::modtools::keys_rebind,
+            commands::modtools::keys_rebind_many,
             commands::modtools::keys_set_off,
             commands::modtools::keys_numpad,
             commands::modtools::keys_numpad_move,

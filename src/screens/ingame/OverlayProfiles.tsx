@@ -33,8 +33,8 @@ export function ProfilesTab({ game, everyone, mods, inUse: use, viewOf, troubleO
   editing: number | null; onEditing: (id: number | null) => void;
   /** A line for the bottom of the menu: what the switch did, or why it failed. */
   onSay: (text: string, bad?: boolean) => void;
-  /** Open one profile in gachamod's own window. */
-  onApp: (id: number) => void;
+  /** Open one profile in gachamod's own window, or the page with all of them: hidden ones are only there. */
+  onApp: (id: number | null) => void;
 }) {
   const { list: all, error, reload } = useProfiles(game);
   const list = useMemo(() => shownProfiles(all), [all]);
@@ -175,6 +175,7 @@ export function ProfilesTab({ game, everyone, mods, inUse: use, viewOf, troubleO
           <div className="ov-prof-more">
             <Button size="sm" icon="plus" onClick={() => make("now")} title={t("Keeps the mods that are on now, and switches to it")}>{t("New profile from the mods on now")}</Button>
             <Button size="sm" icon="plus" onClick={() => make("empty")} title={t("Starts with no mods. The game changes when you switch to it")}>{t("New profile with no mods")}</Button>
+            <Button size="sm" variant="ghost" icon="expand" onClick={() => onApp(null)} title={t("The Profiles page in the main gachamod window, with the hidden ones too. The menu closes")}>{t("Open in gachamod")}</Button>
           </div>
     </div>
   );

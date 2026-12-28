@@ -152,6 +152,18 @@ const USUAL: &[&str] = &["default", "base", "original", "vanilla"];
 /// Words without apostrophes, so "Gunnhildr's" and "Gunnhildrs" are the same word.
 fn words(s: &str) -> Vec<String> { tokens(&s.replace(['\'', '\u{2019}'], "")) }
 
+/// A name without what it adds with "+" or "&": "Yixuan (+Trails of Ink)" has that outfit too, beside the usual one. Of 156 mods on
+/// GameBanana that a name gave an outfit, seven were for both like that.
+fn without_extras(s: &str) -> String {
+    let mut extra = false;
+    s.chars().map(|c| match c {
+        '+' | '&' => { extra = true; ' ' }
+        '(' | ')' | '[' | ']' | '|' => { extra = false; c }
+        _ if extra => ' ',
+        c => c,
+    }).collect()
+}
+
 /// The outfit the names point at, if exactly one.
 fn by_name(outfits: &[Outfit], hints: &[&str]) -> Option<usize> {
     let phrases: Vec<(usize, Vec<String>, String)> = outfits.iter().enumerate()
@@ -160,7 +172,7 @@ fn by_name(outfits: &[Outfit], hints: &[&str]) -> Option<usize> {
         .filter(|(_, w, _)| !w.is_empty())
         .collect();
     let mut found: HashSet<usize> = HashSet::new();
-    for hint in hints {
+    for hint in &hints.iter().map(|h| without_extras(h)).collect::<Vec<_>>() {
         let toks = words(hint);
         if toks.is_empty() { continue; }
         if toks.iter().any(|t| USUAL.contains(&t.as_str())) { return None; }
@@ -319,6 +331,10 @@ mod tests {
         assert_eq!(name("gi", "Jean", &["Sea Breeze Dandelion over Jean"]), None);
         // what follows "over" counts
         assert_eq!(name("gi", "Jean", &["Lisa over Jean Sea Breeze"]).as_deref(), Some("sea-breeze-dandelion"));
+        // an outfit that comes on top of the usual one, and the file with only that one
+        for n in ["Jean (+Sea Breeze) - Bottom Heavy", "Oiled Jean + Sea Breeze Dandelion", "Jean Swimsuit & Sea Breeze", "Hefty Jean |+Sea Breeze|"] { assert_eq!(name("gi", "Jean", &[n]), None, "{n}"); }
+        assert_eq!(name("gi", "Jean", &["Jean (+Sea Breeze) (Sea Breeze Dandelion)"]).as_deref(), Some("sea-breeze-dandelion"));
+        assert_eq!(name("gi", "Jean", &["Jean Sea Breeze & Eye Fix"]).as_deref(), Some("sea-breeze-dandelion"));
         // two outfits named: unsure
         assert_eq!(name("gi", "Jean", &["Jean Sea Breeze and Gunnhildr's Legacy pack"]), None);
         assert_eq!(name("gi", "Jean", &["Jean Sea Breeze", "JeanCN"]), None);

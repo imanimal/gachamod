@@ -17,6 +17,7 @@ import { subscribeTheme, THEME_TOKENS } from "../../lib/theme";
 import { Button, Empty, Waiting } from "../../ui/kit";
 import { toast } from "../../ui/toast";
 import { t } from "../../lib/i18n";
+import { openLink, readBrowseLink } from "../browse/links";
 import { install, readCharacters, readMods, readOptions, readPlayer, readProfiles, saveProfile, setMods, setOption, setOptions, useProfile } from "./acts";
 import { Faults, type Fault } from "./Faults";
 import { CHANGES, Line, mayChange, paceOf, takenAway, type How } from "./gate";
@@ -234,6 +235,8 @@ export async function answer({ ext, game: on, onDone }: Now, method: string, par
       if (!/^https:\/\//i.test(url)) throw new Error("Only https links open in the browser");
       // an address can carry what the page read, so a page without `net` must not open one by itself
       if (!how.pressed) throw new Error("A link opens only when someone clicks or presses a key in the page");
+      // like every link in gachamod: a mod, a creator or a list of mods on GameBanana opens here, behind a panel that would hide it
+      if (readBrowseLink(url)) { onDone?.(); openLink(url); return null; }
       return shell.openUrl(url);
     }
     case "go": {

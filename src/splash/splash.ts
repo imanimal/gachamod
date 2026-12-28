@@ -113,15 +113,16 @@ const nativeFirst = () => around().__gmFirst === true && (performance.getEntries
 /** Straight to the program: this script loads before anything else, so it brings no client along. */
 const tell = (cmd: string, args?: Record<string, unknown>) => around().__TAURI_INTERNALS__?.invoke(cmd, args).catch(() => undefined) ?? Promise.resolve(undefined);
 
-const SEED = "gm.first";
+/** One for each opening, like the pictures (nextStart.ts). */
+const seedKey = (id: string | null) => `gm.first.${id ?? "none"}`;
 /** What this start's first screen and opening throw their dice with, so the same stars stand in both: as kept with the
  *  picture of it. */
 export const startSeed = (() => {
   let kept: string | null = null;
-  try { if (nativeFirst()) kept = localStorage.getItem(SEED); } catch { /* no storage */ }
+  try { if (nativeFirst()) kept = localStorage.getItem(seedKey(nextOpening())); } catch { /* no storage */ }
   return Number(kept) || Math.floor(Math.random() * 2 ** 31);
 })();
-export function keepSeed(seed: number) { try { localStorage.setItem(SEED, String(seed)); } catch { /* no storage */ } }
+export function keepSeed(id: string | null, seed: number) { try { localStorage.setItem(seedKey(id), String(seed)); } catch { /* no storage */ } }
 /** The window's size as this start opened it. */
 export const opened: [number, number] = typeof innerWidth === "undefined" ? [0, 0] : [innerWidth, innerHeight];
 

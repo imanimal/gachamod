@@ -65,7 +65,8 @@ export interface QueueRequest {
 }
 
 /** Another file of the same GameBanana mod (QueueRequest.alternates). `added` is in seconds. */
-export interface AltFile { fileId: number; url: string; fileName: string; size: number; md5?: string | null; added?: number | null }
+export interface AltFile { fileId: number; url: string; fileName: string; size: number; md5?: string | null; added?: number | null;
+  /** What a file that goes over the mod is called when it stands beside it. */ name?: string }
 
 export type ItemState =
   | { state: "waiting" }
@@ -83,6 +84,8 @@ export type QueueItem = {
   archive?: string | null;
   /** Nothing in it was a mod for the game's loader, so nothing went in Mods: what it is. */
   elsewhere?: string | null;
+  /** No new mod went in: its files went into one that is here, or are in Mods already (`here`). What was said about that. */
+  note?: string | null; here?: boolean;
   next?: NextStep | null;
   /** Unpacked files kept while a choice is pending. */
   staging?: string | null;
@@ -144,7 +147,7 @@ export const queue = {
 
 export const installs = {
   /** Each path becomes a queue item without a download step; results arrive through queue events. */
-  local: (game: GameId, paths: string[], choose: string[] = []) => call<InstallOutcome>("install_local", { game, paths, choose }),
+  local: (game: GameId, paths: string[], choose: string[] = [], again = false) => call<InstallOutcome>("install_local", { game, paths, choose, again }),
   /** Mods that somebody put into the game's folder by hand, for the places gachamod puts mods too. */
   byHand: (game: GameId) => call<ByHand[]>("placed_by_hand", { game }),
   /** Bring one of them into the library, on. */

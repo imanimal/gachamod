@@ -7,7 +7,7 @@ use super::*;
 
 /// Folders a portable program may be in, holding `marker`: what the user picked (or a folder above it), the usual
 /// places, and one level under them.
-fn portable_homes(env: &Env, marker: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
+pub(super) fn portable_homes(env: &Env, marker: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     let mut look = |p: &Path| { if marker(p) && !out.iter().any(|x| same_dir(x, p)) { out.push(p.to_path_buf()); } };
     if let Some(p) = &env.picked {
@@ -21,12 +21,12 @@ fn portable_homes(env: &Env, marker: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
     out
 }
 
-
-fn clean(x: Option<String>) -> Option<String> { x.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) }
+pub(super) fn clean(x: Option<String>) -> Option<String> { x.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) }
 
 // ── ModDeck ──
 
-/// ModDeck: `%APPDATA%\ModDeck` (portable: `ModDeck-data` beside ModDeck.exe). `settings.json` `games.<id>.modsPath`;
+/// ModDeck: `%APPDATA%\ModDeck` (portable: `ModDeck-data` beside ModDeck.exe). `settings.json` `games.<id>.modsPath`, or for a game
+/// it has two loaders for (from 4.0) `games.<id>.engineProfiles.xxmi.modsPath`; `characters.json` says who a folder is;
 /// roster schemes in `presets\<id>\roster-presets.json` ({presets: [{name, assignments: {<character folder>:
 /// {modName, presetId, mods: [{modName, presetId}]}}}]}; older versions: one `roster-presets.json` keyed by game id)
 /// and per-mod variant presets `presets\<id>\<character folder>\<mod>.json` ([{id, name, variables}]). A scheme sets
@@ -37,12 +37,19 @@ pub(super) fn moddeck(env: &Env) -> Vec<Source> {
     for dir in dirs {
         let Some(settings) = read_json(&dir.join("settings.json")) else { continue };
         let Some(gid) = get(&settings, "games").and_then(Value::as_object)
-            .and_then(|g| g.iter().find(|(_, x)| text(x, &["modsPath"]).is_some_and(|m| same_dir(Path::new(&m), &env.mods))))
+            .and_then(|g| g.iter().find(|(_, x)| [text(x, &["modsPath"]), get(x, "engineProfiles").and_then(|e| text(get(e, "xxmi")?, &["modsPath"]))].into_iter().flatten().any(|m| same_dir(Path::new(&m), &env.mods))))
             .map(|(k, _)| k.clone()) else { continue };
         let mut s = Source::new("moddeck", "ModDeck", &["ModDeck.exe", "moddeck.exe"], &dir);
         let mods = library::mod_dirs(&env.mods);
         s.inside = mods.len() as u32;
         settings::moddeck(&mut s, &dir, &settings, &gid);
+        // a folder the player named freely and told ModDeck whose it is
+        let people = read_json(&dir.join("characters.json")).and_then(|v| get(get(&v, "games")?, &gid)?.as_object().cloned()).unwrap_or_default();
+        for (d, rel) in &mods {
+            let top = library::display_folder(rel.split('/').next().unwrap_or_default());
+            let whose = people.iter().find(|(k, _)| library::display_folder(k).eq_ignore_ascii_case(top)).and_then(|(_, c)| clean(text(c, &["canonicalEnName", "displayName"])));
+            if whose.is_some() { s.meta.push((vec![Ref::Path(d.clone())], Meta { character: whose, ..Default::default() })); }
+        }
         let here = dir.join("presets").join(&gid);
         let schemes: Vec<Value> = match read_json(&here.join("roster-presets.json")) {
             Some(v) => get(&v, "presets").and_then(Value::as_array).or_else(|| v.as_array()).cloned().unwrap_or_default(),
@@ -92,8 +99,9 @@ fn moddeck_values(file: &Path, id: &str, ch: &str, leaf: &str) -> Vec<VarValue> 
 // ── Eous Modify ──
 
 /// Eous Modify (ZZZ, before that GMM for ZZZ): SQLite `%APPDATA%\com.eousmodify.modmanager\eous-modify.db`; `settings`
-/// `mods_folder_path`, `mods` (`folder_name` = path from Mods without DISABLED_, name, author, agent_id), `agents`
-/// (name, full_name) and `mod_groups` (a group's name becomes a tag). Mods stay in Mods, off with DISABLED_.
+/// `mods_folder_path`, `mods` (`folder_name` = path from Mods without DISABLED_, name, author, agent_id, image_filename: a file
+/// in the mod's folder, `mod_preview.<ext>` when the player picked it), `agents` (name, full_name) and `mod_groups` (a
+/// group's name becomes a tag). Mods stay in Mods, off with DISABLED_.
 pub(super) fn eous(env: &Env) -> Vec<Source> {
     let Some(db) = env.roaming.as_ref().map(|r| r.join("com.eousmodify.modmanager").join("eous-modify.db")) else { return Vec::new() };
     let Some(c) = open_ro(&db) else { return Vec::new() };
@@ -111,26 +119,38 @@ pub(super) fn eous(env: &Env) -> Vec<Source> {
             s.meta.push((vec![Ref::Rel(folder)], Meta { name: clean(name), author: clean(author), character: clean(agent), tags: clean(group).into_iter().collect(), ..Default::default() }));
         }
     }
+    if let Ok(mut st) = c.prepare("SELECT folder_name, image_filename FROM mods WHERE image_filename LIKE 'mod_preview.%'") {
+        for (folder, file) in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).into_iter().flatten().flatten().filter(|(_, f)| is_folder_name(f)) {
+            if let Some(d) = stores::called_now(&env.mods, &folder) { s.pictures.push((vec![Ref::Rel(folder)], d.join(file))); }
+        }
+    }
     vec![s]
 }
 
 // ── Mod 管家 ──
 
-/// Mod 管家 (782838's XXMI Mod Manager; ZZZ, HSR, WuWa): `%USERPROFILE%\.mod-manager\config.json` ({games: {zzmi|srmi|
-/// wwmi: {mods_dir, xxmi_root, libraries, libs_abs, char_overrides, pinned_mods}}}, older files flat) and
-/// `presets.json` ({zzmi: {<name>: {enabled: [ids]}}}). A mod's id is its path from Mods without DISABLED. Its
+/// A mod's id there: its path from Mods, with "#1" behind it for the second of two with one name (one on, one off).
+pub(super) fn butler_refs(id: &str) -> Vec<Ref> {
+    let mut refs = vec![Ref::Rel(id.to_string())];
+    if let Some((plain, n)) = id.rsplit_once('#') { if !n.is_empty() && n.len() < 4 && n.chars().all(|c| c.is_ascii_digit()) { refs.push(Ref::Rel(plain.to_string())); } }
+    refs
+}
+
+/// Mod 管家 (782838's XXMI Mod Manager; ZZZ, HSR, WuWa): `%USERPROFILE%\.mod-manager\config.json` (`.zzmi-manager` before
+/// 1.5.72; {games: {zzmi|srmi|wwmi: {mods_dir, xxmi_root, libraries, libs_abs, char_overrides, pinned_mods}}}, older files
+/// flat) and `presets.json` ({zzmi: {<name>: {enabled: [ids]}}}). A mod's id is its path from Mods without DISABLED. Its
 /// repository (`libraries` from the XXMI folder, `libs_abs` anywhere) holds mods outside Mods, which don't load.
 pub(super) fn butler(env: &Env) -> Vec<Source> {
-    let Some(dir) = env.home.as_ref().map(|h| h.join(".mod-manager")) else { return Vec::new() };
+    let Some(dir) = env.home.iter().flat_map(|h| [".mod-manager", ".zzmi-manager"].map(|d| h.join(d))).find(|d| d.is_dir()) else { return Vec::new() };
     let Some(cfg) = read_json(&dir.join("config.json")) else { return Vec::new() };
     let mut games: Vec<(String, Value)> = get(&cfg, "games").and_then(Value::as_object)
         .map(|o| o.iter().map(|(k, v)| (k.to_lowercase(), v.clone())).collect()).unwrap_or_default();
     games.push((text(&cfg, &["importer"]).unwrap_or_default().to_lowercase(), cfg.clone()));
     let Some((key, g)) = games.into_iter().find(|(_, g)| text(g, &["mods_dir"]).is_some_and(|m| same_dir(Path::new(&m), &env.mods))) else { return Vec::new() };
-    let mut s = Source::new("butler", "Mod 管家", &["Mod-Manager.exe"], &dir.join("config.json"));
+    let mut s = Source::new("butler", "Mod 管家", &["Mod-Manager.exe", "ZZMI-Mod-Manager.exe"], &dir.join("config.json"));
     s.inside = library::mod_dirs(&env.mods).len() as u32;
-    settings::butler(&mut s, &cfg, &g);
-    let root = text(&g, &["xxmi_root"]).map(PathBuf::from);
+    settings::butler(&mut s, &cfg, &g, &env.mods);
+    let root = text(&g, &["xxmi_root", "zzmi_root"]).map(PathBuf::from);
     let mut libs: Vec<PathBuf> = strings(get(&g, "libs_abs")).into_iter().map(PathBuf::from).collect();
     if let Some(r) = &root { libs.extend(strings(get(&g, "libraries")).into_iter().map(|l| r.join(l))); }
     for lib in libs.into_iter().filter(|l| l.is_dir() && !same_dir(l, &env.mods)) {
@@ -139,15 +159,15 @@ pub(super) fn butler(env: &Env) -> Vec<Source> {
     }
     for (id, ch) in get(&g, "char_overrides").and_then(Value::as_object).into_iter().flatten() {
         if let Some(ch) = ch.as_str().map(str::trim).filter(|c| !c.is_empty()) {
-            s.meta.push((vec![Ref::Rel(id.clone())], Meta { character: Some(ch.into()), ..Default::default() }));
+            s.meta.push((butler_refs(id), Meta { character: Some(ch.into()), ..Default::default() }));
         }
     }
-    for id in strings(get(&g, "pinned_mods")) { s.meta.push((vec![Ref::Rel(id)], Meta { favorite: true, ..Default::default() })); }
+    for id in strings(get(&g, "pinned_mods")) { s.meta.push((butler_refs(&id), Meta { favorite: true, ..Default::default() })); }
     // in the file's order
     let all: HashMap<String, InOrder> = read_as(&dir.join("presets.json")).unwrap_or_default();
     if let Some((_, InOrder(list))) = all.iter().find(|(k, _)| k.to_lowercase() == key) {
         for (name, p) in list {
-            s.presets.push(Preset { name: name.clone(), entries: strings(get(p, "enabled")).into_iter().map(|id| Entry { refs: vec![Ref::Rel(id)], ..Default::default() }).collect(), ..Default::default() });
+            s.presets.push(Preset { name: name.clone(), entries: strings(get(p, "enabled")).into_iter().map(|id| Entry { refs: butler_refs(&id), ..Default::default() }).collect(), ..Default::default() });
         }
     }
     vec![s]
@@ -289,29 +309,78 @@ pub(super) fn acgcag(env: &Env) -> Vec<Source> {
 
 // ── folders of off mods beside Mods ──
 
-/// Managers that turn a mod off by moving it to a folder beside Mods, where 3DMigoto never loads it: (id, name,
-/// folder).
-const OFF_FOLDERS: &[(&str, &str, &str)] = &[
-    ("modswapper", "Simple ModSwapper", "disabledMods"),
-    ("efmimm", "EFMI Mod Manager", "Disabled_Mods"),
-    ("modmanager", "Modmanager", "Mods Disabled"),
+/// Managers that keep the mods that are off in a folder beside Mods, where 3DMigoto never loads them: (id, name, folder,
+/// program).
+const OFF_FOLDERS: &[(&str, &str, &str, &[&str])] = &[
+    ("modswapper", "Simple ModSwapper", "disabledMods", &["mod_manager.exe"]),
+    ("efmimm", "EFMI Mod Manager", "Disabled_Mods", &["EFMI_Mod_Manager_v2.0.exe"]),
+    ("modmanager", "Modmanager", "Mods Disabled", &["modmanager.exe"]),
 ];
 
-/// Simple ModSwapper (`3dmigoto\disabledMods`), EFMI Mod Manager (`Disabled_Mods`) and Modmanager by Regalomalo
-/// (`Mods Disabled`): their off mods come in off.
+/// Simple ModSwapper (`disabledMods`, and `brokenMods` for the ones the player marked), EFMI Mod Manager (`Disabled_Mods`) and
+/// Modmanager by Regalomalo (`Mods Disabled`, which has every mod: turning one on copies it into Mods). The first two keep files
+/// beside their program, which can be anywhere: `mod_presets.json` and `modswapper.json` ({<folder>: {nsfw, sfw, favorite}}),
+/// `mod_manager_config.json`.
 pub(super) fn off_folders(env: &Env) -> Vec<Source> {
-    let Some(parent) = env.mods.parent() else { return Vec::new() };
+    let Some(parent) = env.mods.parent().filter(|p| !p.as_os_str().is_empty()) else { return Vec::new() };
     let here = real_subdirs(parent);
     let mut out = Vec::new();
-    for (id, name, folder) in OFF_FOLDERS {
-        let Some(dir) = here.iter().find(|d| name_of(d).eq_ignore_ascii_case(folder)) else { continue };
-        let mut s = Source::new(id, name, &[], dir);
-        s.outside = outside_at(dir, 1, &env.game);
-        if s.outside.is_empty() { continue; }
-        s.library = Some(dir.clone());
+    for (id, name, folder, exes) in OFF_FOLDERS {
+        let dir = here.iter().find(|d| name_of(d).eq_ignore_ascii_case(folder));
+        let mut s = Source::new(id, name, exes, dir.map_or(parent, |d| d));
+        if let Some(dir) = dir { s.outside = outside_at(dir, 1, &env.game); s.library = Some(dir.clone()); }
+        let homes = |file: &'static str| [parent.to_path_buf(), env.mods.clone()].into_iter().chain(portable_homes(env, &|p| p.join(file).is_file())).map(move |p| p.join(file)).filter(|p| p.is_file());
+        match *id {
+            "modswapper" => {
+                if let Some(broken) = here.iter().find(|d| name_of(d).eq_ignore_ascii_case("brokenMods")).filter(|_| dir.is_some()) {
+                    for o in outside_at(broken, 1, &env.game) {
+                        s.meta.push((vec![Ref::Path(o.dir.clone())], Meta { tags: vec!["Broken".into()], ..Default::default() }));
+                        s.outside.push(o);
+                    }
+                }
+                let presets = homes("mod_presets.json").find_map(|f| Some((swapper_presets(&f, &env.mods)?, f)));
+                // which Mods its marks are about isn't in there: the ones beside these presets, or in the loader's folder
+                let marks = presets.as_ref().and_then(|(_, f)| f.parent().map(Path::to_path_buf)).into_iter().chain(dir.map(|_| parent.to_path_buf())).find_map(|d| read_json(&d.join("modswapper.json")));
+                for (n, v) in marks.as_ref().and_then(Value::as_object).into_iter().flatten().filter(|(n, _)| is_folder_name(n)) {
+                    let is = |k: &str| get(v, k) == Some(&Value::Bool(true));
+                    if is("nsfw") || is("favorite") { s.meta.push((vec![Ref::Name(n.clone()), Ref::Path(env.mods.join(n))], Meta { nsfw: is("nsfw"), favorite: is("favorite"), ..Default::default() })); }
+                }
+                s.presets = presets.map(|p| p.0).unwrap_or_default();
+            }
+            "efmimm" => { if let Some((f, v)) = homes("mod_manager_config.json").find_map(|f| Some((f.clone(), read_json(&f).filter(|v| text(v, &["game_path"]).is_some_and(|g| same_dir(&Path::new(&g).join("Mods"), &env.mods)))?))) { s.place = f; efmimm(&mut s, &v, &env.mods, dir.map(PathBuf::as_path)); } }
+            _ => for o in &mut s.outside { let copy = env.mods.join(name_of(&o.dir)); if is_real_dir(&copy) && !o.rel.contains('/') { o.shown = Some(copy); o.on = true; } }
+        }
+        if s.outside.is_empty() && s.presets.is_empty() && s.meta.is_empty() { continue; }
         out.push(s);
     }
     out
+}
+
+/// Simple ModSwapper's `mod_presets.json`: {<its Mods folder>: {<name>: {enabled: [folders], disabled: [folders]}}}.
+fn swapper_presets(file: &Path, mods: &Path) -> Option<Vec<Preset>> {
+    let all: HashMap<String, InOrder> = read_as(file)?;
+    let mine = all.into_iter().find(|(m, _)| same_dir(Path::new(m), mods))?.1;
+    Some(mine.0.into_iter().map(|(name, p)| {
+        // every folder in Mods is one mod to it
+        let refs = |n: String| match is_folder_name(&n) { true => vec![Ref::Name(n.clone()), Ref::Path(mods.join(n))], false => vec![Ref::Name(n)] };
+        Preset { name, entries: strings(get(&p, "enabled")).into_iter().map(|n| Entry { refs: refs(n), ..Default::default() }).collect(), ..Default::default() }
+    }).collect())
+}
+
+/// EFMI Mod Manager's `mod_manager_config.json`, by the names of the mods' folders: `mod_notes` (the name shown instead),
+/// `mod_images` (a picture, from the mod's folder or anywhere) and `mod_groups` {<group>: [folders]}, which become tags.
+fn efmimm(s: &mut Source, v: &Value, mods: &Path, off: Option<&Path>) {
+    let mut known: std::collections::BTreeMap<String, Meta> = std::collections::BTreeMap::new();
+    for (n, note) in get(v, "mod_notes").and_then(Value::as_object).into_iter().flatten() { known.entry(n.clone()).or_default().name = clean(note.as_str().map(str::to_string)); }
+    for (g, l) in get(v, "mod_groups").and_then(Value::as_object).into_iter().flatten() { for n in strings(Some(l)) { known.entry(n).or_default().tags.push(g.clone()); } }
+    let at = |n: &str| Some(n).filter(|n| is_folder_name(n)).and_then(|n| [Some(mods), off].into_iter().flatten().map(|d| d.join(n)).find(|d| d.is_dir()));
+    for (n, m) in known { if let Some(d) = at(&n).filter(|_| m != Meta::default()) { s.meta.push((vec![Ref::Path(d), Ref::Name(n)], m)); } }
+    for (n, p) in get(v, "mod_images").and_then(Value::as_object).into_iter().flatten() {
+        let (Some(d), Some(p)) = (at(n), p.as_str()) else { continue };
+        let own = !Path::new(p).is_absolute() && !p.contains(':') && !p.starts_with(['/', '\\']) && p.split(['/', '\\']).all(is_folder_name);
+        let pic = if own { Some(d.join(p)) } else { settings::here(p) };
+        if let Some(pic) = pic.filter(|p| p.is_file()) { s.pictures.push((vec![Ref::Path(d)], pic)); }
+    }
 }
 
 // ── managers of .pak mods (Silver Palace, Neverness to Everness) ──
@@ -416,9 +485,11 @@ pub(super) fn by_hand(env: &Env) -> Vec<Source> {
     let programs: Vec<Outside> = crate::paks::code::by_hand(&p).into_iter().map(lying).collect();
     if env.game != "sp" {
         let dir = p.join("Content").join("Paks").join("~mods");
-        if !dir.is_dir() && programs.is_empty() { return Vec::new(); }
+        // where Hestia puts the ones it turns off
+        let off = crate::paks::lying_in(&p.join("Content").join("~mods-disabledByHestia"));
+        if !dir.is_dir() && programs.is_empty() && off.is_empty() { return Vec::new(); }
         let mut s = Source::new("byhand", "the game's folder", &[], if dir.is_dir() { &dir } else { &p });
-        s.outside = crate::paks::by_hand_in(&env.library, &p, "~mods").into_iter().map(lying).chain(programs).collect();
+        s.outside = crate::paks::by_hand_in(&env.library, &p, "~mods").into_iter().map(lying).chain(off.into_iter().map(|l| Outside { on: false, ..lying(l) })).chain(programs).collect();
         s.library = Some(dir).filter(|d| d.is_dir());
         return vec![s];
     }

@@ -44,9 +44,10 @@ describe("what a problem card says", () => {
     expect(cardLine(conflict([]))).toBe("Only one of these can show right. They change the same parts of Belle: 0a1b2c3d and 11223344");
   });
   it("says what a key changes in which mod", () => {
-    const keys = (onScreen: boolean, ...labels: string[]) => ({ type: "keys", act: "choose", mods: [{}, {}], clashes: labels.map((label) => ({ label, others: [], keys: [{ what: "Jacket", name: "Coat", onScreen }, { what: "Hair", name: "Dress", onScreen }] })) }) as unknown as Card;
-    expect(cardLine(keys(true, "J"))).toBe("J changes all of these at once: Jacket in Coat and Hair in Dress");
-    expect(cardLine(keys(false, "J"))).toBe("J also works while somebody else is on screen: Jacket in Coat and Hair in Dress");
-    expect(cardLine(keys(false, "J", "K"))).toBe("J and K also work while somebody else is on screen: Coat and Dress");
+    const keys = (fix: "check" | "key", ...labels: string[]) => ({ type: "keys", act: fix === "key" ? "free" : "gate", mods: [{ modId: "a", name: "Coat" }, { modId: "b", name: "Dress" }], clashes: labels.map((label) => ({ label, fix, others: [], keys: [{ what: "Jacket", name: "Coat" }, { what: "Hair", modId: "b", name: "Dress", label, moves: fix === "key", toLabel: fix === "key" ? "Ctrl+F8" : null }] })) }) as unknown as Card;
+    expect(cardLine(keys("key", "J"))).toBe("J changes all of these at once: Jacket in Coat and Hair in Dress");
+    expect(actWords("zzz", keys("key", "J"))).toMatchObject({ label: "Use a free key", title: "Dress: Ctrl+F8 instead of J. Undo puts the files back" });
+    expect(cardLine(keys("check", "J"))).toBe("J also works while somebody else is on screen: Jacket in Coat and Hair in Dress");
+    expect(cardLine(keys("check", "J", "K"))).toBe("J and K also work while somebody else is on screen: Coat and Dress");
   });
 });

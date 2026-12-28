@@ -33,7 +33,7 @@ import { FixDetails, MadeDetails, ignoreLikeTip } from "../fixes/FixDetails";
 import { FixTools } from "../fixes/FixTools";
 import { canRedo, canSay, canUndo, madeList, madeText, partsOf, saidOf, undoChain, type Made } from "../fixes/made";
 import { PickGrid } from "../fixes/PickGrid";
-import { fixCards, gateKeys, ignoreCards, runAgain, showCards, turnMade } from "../fixes/run";
+import { fixCards, freeKeys, gateKeys, ignoreCards, runAgain, showCards, turnMade } from "../fixes/run";
 import { lookAt, useRun } from "../fixes/steps";
 import { useStill } from "../fixes/still";
 import { sayVote } from "../fixes/votes";
@@ -42,7 +42,7 @@ import { actWords, goOf } from "../fixes/words";
 import { WrongDialog } from "../fixes/WrongDialog";
 import "../fixes/fixes.css";
 import { openGbMod } from "../browse/state";
-import { applyFix, downloadAgain, findOnline, loadLint, useLintError } from "../modtools/problems";
+import { applyFix, downloadAgain, loadLint, useLintError } from "../modtools/problems";
 import { muteDeadEnds } from "../tools/deadEnds";
 import { getUpdate, openDetails } from "./actions";
 import { LooseFixNote } from "./LooseFixes";
@@ -142,6 +142,7 @@ export function Problems({ game, mods, tabs, docked = false, menu }: { game: Gam
   // ── what the buttons do ──
   const press = useCallback(async (c: Card): Promise<unknown> => {
     if (c.type === "keys" && c.act === "gate") return gateKeys(game, c);
+    if (c.type === "keys" && c.act === "free") return freeKeys(game, c);
     if (c.type !== "mod") { setOpen(c.id); return; }
     const m = c.lint;
     switch (c.act) {
@@ -151,7 +152,6 @@ export function Problems({ game, mods, tabs, docked = false, menu }: { game: Gam
       case "update": return c.mod && getUpdate(game, c.mod);
       case "wait": return c.health && muteDeadEnds(game, [c.health]);
       case "download": return m && downloadAgain(game, m, m.problems);
-      case "search": return m && findOnline(m);
       case "go": { const p = goOf(c); return p && m && applyFix(game, m, p.fix!); }
       // the details have each choice with its versions side by side
       default: setOpen(c.id);

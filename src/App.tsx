@@ -218,7 +218,7 @@ export function App() {
     // a forced update installed this version without asking: say so once
     appUpdate.done().then((n) => {
       if (!n) return;
-      toast(n.kind === "revert" ? t("gachamod went back to {version}", { version: n.version }) : t("gachamod updated to {version}", { version: n.version }), "info",
+      toast(n.kind === "revert" ? t("gachamod went back to {version}", { version: n.version }) : n.same ? t("gachamod updated itself") : t("gachamod updated to {version}", { version: n.version }), "info",
         { label: t("Release notes"), run: () => { shellApi.openUrl(`https://github.com/imanimal/gachamod/releases/tag/v${n.version}`).catch((e) => toast(errorText(e), true)); } });
     }).catch(() => {});
     const offs = [
@@ -245,12 +245,13 @@ export function App() {
       // an update downloaded in the background (commands/app.rs); a revert goes back to an earlier version
       held(appUpdate.onReady((p) => {
         toast(p.kind === "revert" ? t("gachamod goes back to {version} when you close it", { version: p.version })
-          : t("gachamod {version} is ready and installs when you close gachamod", { version: p.version }), "info",
+          : p.same ? t("An update for gachamod is ready and installs when you close it") : t("gachamod {version} is ready and installs when you close gachamod", { version: p.version }), "info",
           { label: t("Restart now"), run: () => { appUpdate.install().catch((e) => toast(errorText(e), true)); } });
       })),
       // updates set to only tell: an update is out, nothing downloaded
       held(appUpdate.onFound((p) => {
         toast(p.kind === "revert" ? t("gachamod is going back to {version}", { version: p.version })
+          : p.same ? t("An update for gachamod is out")
           : p.kind === "fix" ? t("gachamod {version} is out with fixes", { version: p.version })
           : t("gachamod {version} is out", { version: p.version }), "info",
           { label: p.kind === "revert" ? t("Go back now") : t("Update now"), run: () => { appUpdate.install().catch((e) => toast(errorText(e), true)); } },

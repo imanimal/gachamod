@@ -17,7 +17,7 @@ import { demoLog, onDemoReset, firstScenario, scenario } from "./scenario";
 import { demoChanged } from "./system";
 import type {
   Backup, ClashKey, ConflictGroup, DrawRef, ExportPlan, FixAll, FixInfo, FixerFile, FixerQuestion, FixerRequest, FixerRun, ModHealthRow, ExportRequest, HashHit, ImmInfo, NrmmInfo, ImportOptions, ImportResult, IniOutline, KeyBinding,
-  FolderPlan, FolderRow, KeyClash, KeyEdit, KeyEntry, KeyLine, KeyTarget, ModEntry, ModInspect, ModKeys, ModProblems, OnScreenAll, OnScreenMod, PackFiles, PackPreview, PackPreviewMod, PreviewGame, PreviewProfile, ProblemFix, GoesOff, PackUndo, Profile,
+  FolderPlan, FolderRow, KeyClash, KeyEdit, KeyEntry, KeyLine, KeyMove, KeyTarget, ModEntry, ModInspect, ModKeys, ModProblems, OnScreenAll, OnScreenMod, PackFiles, PackPreview, PackPreviewMod, PreviewGame, PreviewProfile, ProblemFix, GoesOff, PackUndo, Profile,
   MergedInfo, ModMesh, NumpadMove, SplitResult, VarInfo, VarValue, ToolLink,
 } from "../api";
 import { queue } from "../api/online";
@@ -562,23 +562,33 @@ function demoClashes(game: string): KeyClash[] {
       for (const l of e.lines.filter((x) => !x.off)) {
         lines.push({ combo: DEMO_COMBO(l.value), key: {
           modId: m.id, name: m.name, character: m.character, ini: e.ini, section: e.section, field: l.field, index: l.index,
-          value: l.value, label: l.label, what: e.name, onScreen: e.onScreen, fixable: k.onScreen === "off",
+          value: l.value, label: l.label, what: e.name, onScreen: e.onScreen, fixable: k.onScreen === "off", moves: false, to: null, toLabel: null,
         } });
       }
     }
   }
-  const groups = new Map<string, ClashKey[]>();
-  for (const l of lines) {
-    const others = lines.filter((o) => o.combo === l.combo && o.key.modId !== l.key.modId);
-    const real = others.some((o) => !(o.key.onScreen && l.key.onScreen) || (o.key.character !== null && o.key.character === l.key.character));
-    if (real) groups.set(l.combo, [...(groups.get(l.combo) ?? []), l.key]);
+  // as the backend sorts them (keys.rs find_clashes): what waiting ends, and what only another key ends
+  const same = (a: ClashKey, b: ClashKey) => a.character !== null && a.character === b.character, waits = (k: ClashKey) => k.onScreen || k.fixable;
+  const out: KeyClash[] = [], used = new Set(lines.map((l) => l.combo));
+  for (const combo of used) {
+    const all = lines.filter((l) => l.combo === combo).map((l) => l.key);
+    for (const fix of ["check", "key"] as const) {
+      const hit = (a: ClashKey, b: ClashKey) => a.modId !== b.modId && (same(a, b) || !a.onScreen || !b.onScreen) && (!same(a, b) && waits(a) && waits(b)) === (fix === "check");
+      const here = all.filter((k) => all.some((o) => hit(k, o)));
+      if (!here.length) continue;
+      const bad = here.filter((k) => (fix === "check" ? !k.onScreen : !waits(k) || here.some((o) => hit(k, o) && same(k, o))));
+      const kept = here.filter((k) => !bad.includes(k)), named = new Set(bad.map((k) => k.modId));
+      const others = [...new Map(kept.filter((k) => !named.has(k.modId)).map((k) => [k.modId, { modId: k.modId, name: k.name }])).values()];
+      const keys = bad.map((k) => {
+        if (fix === "check" || !kept.some((o) => hit(k, o))) { kept.push(k); return k; }
+        const to = /\bXB/.test(k.value) ? null : NUMPAD_TO.find((v) => !used.has(DEMO_COMBO(v))) ?? null;
+        if (to) used.add(DEMO_COMBO(to));
+        return { ...k, moves: true, to, toLabel: to && bindingLabel(to) };
+      });
+      out.push({ label: all[0]!.label, keys, others, fix });
+    }
   }
-  const fault = (k: ClashKey, all: ClashKey[]) => !k.onScreen || all.some((o) => o.onScreen && o.modId !== k.modId && o.character !== null && o.character === k.character);
-  return [...groups.values()].map((all) => {
-    const keys = all.filter((k) => fault(k, all)), named = new Set(keys.map((k) => k.modId));
-    const others = [...new Map(all.filter((k) => !named.has(k.modId)).map((k) => [k.modId, { modId: k.modId, name: k.name }])).values()];
-    return { label: all[0]!.label, keys, others };
-  }).sort((a, b) => b.keys.length - a.keys.length || a.label.localeCompare(b.label));
+  return out.sort((a, b) => b.keys.length - a.keys.length || a.label.localeCompare(b.label));
 }
 
 const NUMPAD_TO = [...["ctrl", "shift", "alt"].flatMap((m) => [8, 9, 11, 7].map((f) => `${m} VK_F${f}`)).filter((v) => v !== "alt VK_F9"), "VK_F8", "VK_F9", "VK_F11"];
@@ -647,6 +657,19 @@ export function registerModtoolsDemo() {
         l.value = back ? l.original! : b;
         l.label = bindingLabel(l.value);
         if (back) { l.original = null; l.originalLabel = null; }
+      });
+    },
+    keys_rebind_many: async ({ game, id, moves }) => {
+      await demoWait(140);
+      const list = moves as KeyMove[], m = findMod(String(game), String(id));
+      return demoEdit(String(game), String(id), `Changed ${list.length} keys in ${m.name}`, (s) => {
+        for (const { target: at, binding } of list) {
+          const l = s.keys.find((k) => k.section === at.section)?.lines.find((x) => x.field === at.field && x.index === at.index);
+          if (!l) continue;
+          if (l.original === null) { l.original = l.value; l.originalLabel = l.label; }
+          l.value = binding;
+          l.label = bindingLabel(binding);
+        }
       });
     },
     keys_numpad: async ({ game, id }) => { await demoWait(120); return demoNumpad(String(game), String(id)); },

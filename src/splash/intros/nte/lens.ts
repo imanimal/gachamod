@@ -21,6 +21,10 @@ function cornerOf(from: Pose, now: Pose, wide: number): [foot: number, more: num
   const [[x0, y0], [x1, y1]] = [0, 20].map((s) => { const [r, u, a] = seen(now, wide, onTower(from, 0, s)); return [r / a / 2 + .5, u / a / 2 + .5] as const; }) as [readonly [number, number], readonly [number, number]], more = (x1 - x0) / (y1 - y0);
   return [x0 - more * y0, more];
 }
+/** The city has been in an opening on this PC. */
+const CITY = "gm.nte.city", seenCity = () => { try { return localStorage.getItem(CITY) === "1"; } catch { return false; } };
+/** How long a slow card may take to wake up, in ms, for each size of the picture. */
+const WAKE = 220;
 /** What the rings on its glass spread round, and from how near to how far. */
 const RINGS = { across: -30, up: -7, from: 2, over: 17, color: [.16, .95, .72] as Rgb } as const;
 
@@ -207,8 +211,10 @@ export class Lens {
     if (!gl) return null;
     try {
       const lens = new Lens(gl, W, H, k, light, tint, from);
-      // a slow card gets a smaller picture of the city, and none if that is too much for it as well
-      if (!import.meta.env.DEV) for (let part = .7; lens.pace(from) > 7; part *= .7) { if (part < .3) { lens.close(); return null; } lens.room(part); }
+      // a slow card gets a smaller picture of the city, and none if that is too much for it as well. One that has shown the city before
+      // keeps the small one: it was only busy
+      if (!import.meta.env.DEV) for (let part = .7; lens.pace(from) > 7; part *= .7) { if (part < .3) { if (seenCity()) break; lens.close(); return null; } lens.room(part); }
+      try { localStorage.setItem(CITY, "1"); } catch { /* no storage */ }
       return lens;
     } catch (e) { console.warn("opening screen", e); return null; }
   }
@@ -300,7 +306,10 @@ export class Lens {
   private pace(now: Pose): number {
     const { gl } = this, px = new Uint8Array(4), was: Pose = { ...now, eye: [now.eye[0], now.eye[1], now.eye[2] - 29] }, once = () => { const t = performance.now(); this.draw({ now, was, soft: 0, open: 1, ring: 0, veil: 0 }); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return performance.now() - t; };
     once();
-    return Math.min(once(), once(), once());
+    // a card that idles runs at a fraction of its speed, and takes a few frames of work to wake up
+    let best = Math.min(once(), once(), once());
+    for (const until = performance.now() + WAKE; best > 7 && performance.now() < until;) best = Math.min(best, once());
+    return best;
   }
 
   draw({ now, was, soft, open, ring, veil }: Shot) {

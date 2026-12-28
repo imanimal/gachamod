@@ -215,6 +215,8 @@ function stateLine(i: QueueItem, speed: number | undefined, ahead: Ahead, quietS
     case "needsChoice": return choiceShort(i);
     case "done": {
       if (i.elsewhere) return tb(i.elsewhere);
+      // its files went into a mod that is here, or are in Mods already
+      if (i.note) return tb(i.note);
       const n = i.modIds?.length ?? 0;
       if (n > 1) return i.finishedAt ? t("Installed {n} mods {ago}", { n, ago: timeAgo(i.finishedAt) }) : t("Installed {n} mods", { n });
       return i.finishedAt ? t("Installed {ago}", { ago: timeAgo(i.finishedAt) }) : t("Installed");

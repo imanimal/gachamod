@@ -99,6 +99,9 @@ pub(crate) fn never_together(a: &ModEntry, b: &ModEntry) -> bool {
     x.is_disjoint(&y) && same_body((a, &ini::quick_facts(Path::new(&a.path))), (b, &ini::quick_facts(Path::new(&b.path)))) == Some(false)
 }
 
+/// Two mods that change the same things and are no conflict: a sub-mod is made to go over its mod.
+pub(crate) fn fit_together(a: &ModEntry, b: &ModEntry) -> bool { a.root() == b.root() || never_together(a, b) }
+
 /// A mod for official outfits of its character and nothing else.
 pub(crate) fn for_outfit(m: &ModEntry) -> bool { bodies_of(m).is_some_and(|b| !b.is_empty() && b.iter().all(|f| f.starts_with(OUTFIT))) }
 

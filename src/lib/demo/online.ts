@@ -6,7 +6,7 @@ import { EVENTS, type ModEntry } from "../api/types";
 import type { Candidate, DirectFiles, InstallOutcome, QueueItem, QueueRequest, QueueSnapshot } from "../api/online";
 import { demoDb, demoId, demoNow, demoWait } from "./db";
 import { demoReplaced, demoRestoreRemoved, demoSetParts } from "./library";
-import { leftScene, offlineScene, placedScene } from "./scenario";
+import { leftScene, offlineScene, placedScene, rowsScene } from "./scenario";
 import { demoChanged } from "./system";
 
 let items: QueueItem[] = [];
@@ -29,6 +29,18 @@ if (placedScene) for (const [name, elsewhere, next] of LINES) items.push({
   req: { game: "zzz", gbModId: 0, fileId: 0, url: "", fileName: `${name}.zip`, size: 0, meta: { name } },
 });
 
+if (rowsScene) {
+  const row = (name: string, state: Partial<QueueItem> & Record<string, unknown>) => items.push({
+    id: nextId++, addedAt: demoNow(), finishedAt: null, archive: `C:\\Users\\Player\\${name}.zip`,
+    req: { game: "zzz", gbModId: 541187, fileId: 1, url: "https://gamebanana.com/dl/1", fileName: `${name}.zip`, size: 90 * 1024 * 1024, meta: { name } }, ...state,
+  } as unknown as QueueItem);
+  row("Broken Coat", { state: "failed", message: "The downloaded archive is damaged or incomplete. Press Retry to download it again", finishedAt: demoNow() });
+  row("Stopped Coat", { state: "cancelled", finishedAt: demoNow() });
+  row("Resting Coat", { state: "waiting", archive: null, paused: { received: 3e7, total: 9e7 } });
+  row("Far Coat", { state: "waiting", archive: null, offline: "GameBanana" });
+  row("Coat in Parts", { state: "needsChoice", candidates: ["Red", "Blue"].map((label) => ({ key: label, label, iniCount: 1, size: 2e7, preview: null })) });
+  row("Coat to Come", { state: "waiting", archive: null, paused: { received: 0, total: null } });
+}
 if (leftScene) for (const n of [1, 2, 3]) items.push({
   id: nextId++, addedAt: demoNow(), finishedAt: null, state: "waiting",
   req: { game: "zzz", gbModId: 0, fileId: 0, url: "https://gamebanana.com/dl/1", fileName: `outfit_${n}.zip`, size: (40 + n * 60) * 1024 * 1024, meta: { name: `Outfit ${n}` } },
@@ -143,6 +155,16 @@ function install(id: number) {
       set(id, { state: "failed", message });
       emit();
       demoEmit(EVENTS.toast, { text: `Couldn't install ${cur.req.meta.name}: ${message}`, bad: true, failed: { game: g.id, item: id, file: null } });
+      pump();
+      return;
+    }
+    // a file from this PC once more, like install.rs `same_files`
+    const same = cur.req.meta.source || cur.req.meta.again ? undefined : demoDb.mods.get(cur.req.game)?.find((m) => !m.source && m.name === cur.req.meta.name);
+    if (same) {
+      const note = `${same.name} is in Mods already, with the same files`;
+      set(id, { state: "done", modIds: [same.id], note, here: true, archive: null, staging: null, progress: null });
+      emit();
+      demoEmit(EVENTS.toast, { text: note, bad: false, open: { game: cur.req.game, modId: same.id, page: null }, installed: [], here: id });
       pump();
       return;
     }
@@ -312,13 +334,13 @@ export function registerOnlineDemo() {
     placed_by_hand: ({ game }) => (placedScene && !taken && game === "zzz" ? [{ name: "SoundBank_SFX_1.pck", path: "C:\\Games\\SoundBank_SFX_1.pck", goes: "sounds" }] : []),
     placed_add: ({ game }) => { taken = true; return { ...demoDb.mods.get(String(game))![0]!, name: "SoundBank_SFX_1" }; },
     fixes_loose: () => [],
-    install_local: ({ game, paths }): InstallOutcome => {
+    install_local: ({ game, paths, again }): InstallOutcome => {
       const list = (paths as string[]) ?? [];
       for (const p of list) {
         const fileName = p.split(/[\\/]/).pop() ?? p;
         items.push({
           id: nextId++, addedAt: demoNow(), finishedAt: null, state: "waiting",
-          req: { game: String(game), gbModId: 0, fileId: 0, url: "", fileName, size: 0, localPath: p, meta: { name: fileName.replace(/\.(zip|7z|rar)$/i, "") } },
+          req: { game: String(game), gbModId: 0, fileId: 0, url: "", fileName, size: 0, localPath: p, meta: { name: fileName.replace(/\.(zip|7z|rar)$/i, ""), again: !!again } },
         });
       }
       pump();

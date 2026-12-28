@@ -261,7 +261,14 @@ fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder().user_agent("gachamod-setup").connect_timeout(Duration::from_secs(15)).build().map_err(|e| e.to_string())
 }
 
-struct Release { version: String, kind: Option<String>, url: String, sig: String }
+/// Which build this setup came with (gacha-core `BUILD`): the copy next to gachamod is of the same one.
+const BUILD: u64 = {
+    let (text, mut n, mut i) = (include_bytes!("../../crates/gacha-core/build.txt"), 0, 0);
+    while i < text.len() { if text[i].is_ascii_digit() { n = n * 10 + (text[i] - b'0') as u64; } i += 1; }
+    n
+};
+
+struct Release { version: String, kind: Option<String>, build: Option<u64>, url: String, sig: String }
 
 /// The newest release's version and Windows installer, from the note the app's updater reads.
 async fn newest(client: &reqwest::Client, wait: Duration) -> Result<Release, String> {
@@ -272,16 +279,21 @@ async fn newest(client: &reqwest::Client, wait: Duration) -> Result<Release, Str
     let (Some(url), Some(sig)) = (p["url"].as_str(), p["signature"].as_str()) else { return Err("The newest release has no Windows installer.".into()) };
     // the release kind the app's updater reads too: next, fix or revert (missing on older releases)
     let kind = v["gachamod"]["kind"].as_str().map(String::from);
-    Ok(Release { version: v["version"].as_str().unwrap_or("").trim_start_matches('v').to_string(), kind, url: url.into(), sig: sig.into() })
+    Ok(Release { version: v["version"].as_str().unwrap_or("").trim_start_matches('v').to_string(), kind, build: v["gachamod"]["build"].as_u64(), url: url.into(), sig: sig.into() })
 }
 
 /// GitHub's Latest release, for the window to offer when it differs from the installed copy.
 #[derive(Serialize)]
-pub struct Latest { pub version: String, pub kind: Option<String> }
+pub struct Latest {
+    pub version: String,
+    pub kind: Option<String>,
+    /// It's a newer build than this setup's, which the version alone can't say.
+    pub newer: bool,
+}
 
 pub async fn latest_version() -> Result<Latest, String> {
     let r = newest(&client()?, Duration::from_secs(10)).await?;
-    if r.version.is_empty() { Err("GitHub's answer about the newest version has no version number.".into()) } else { Ok(Latest { version: r.version, kind: r.kind }) }
+    if r.version.is_empty() { Err("GitHub's answer about the newest version has no version number.".into()) } else { Ok(Latest { version: r.version, kind: r.kind, newer: r.build.is_some_and(|b| b > BUILD) }) }
 }
 
 /// Download the newest release's installer (the one the app's updater uses) and check its signature.

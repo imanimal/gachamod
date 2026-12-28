@@ -241,6 +241,8 @@ export const about = {
   /** Save the look on screen for gachamod setup, which shows it during repair and uninstall (lib/theme.ts sends it). */
   saveLook: (look: Record<string, unknown>) => call<void>("save_look", { look }),
   /** Save the picture the window shows at the next start while its page loads (splash/nextStart.ts sends it). */
+  /** Which opening the next start plays and in what look, told the moment it changes: the picture of it follows. */
+  nextFirst: (opening: string | null, look: string) => call<void>("first_screen_next", { opening, look }),
   saveFirst: (first: Record<string, unknown>) => call<void>("first_screen_save", { first }),
   /** True when gachamod setup sits next to the app (installed copies). */
   setupAvailable: () => call<boolean>("setup_available"),
@@ -295,12 +297,13 @@ export interface Release {
   force: boolean;
 }
 /** An update the background check found, downloaded or (`done`) installed. */
-export interface UpdateNote { version: string; kind: UpdateKind }
+/** `same`: it has the version that runs already, so the number says nothing. */
+export interface UpdateNote { version: string; kind: UpdateKind; same?: boolean }
 export interface UpdateCheck {
   current: string;
   /** The update feed answered. */
   reachable: boolean;
-  /** The Latest release has another version than this copy, higher or lower: `release` is the one to run. */
+  /** The Latest release is another one than this copy, which can have the same version: `release` is the one to run. */
   available: boolean;
   /** It's downloaded: it installs when gachamod closes, or now with `install`. */
   ready: boolean;

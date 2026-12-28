@@ -3456,6 +3456,7 @@ The npm packages and Rust crates in gachamod and gachamod setup. The source of e
 - [fallible-streaming-iterator 0.1.9](https://crates.io/crates/fallible-streaming-iterator/0.1.9): MIT/Apache-2.0
 - [fastrand 2.5.0](https://crates.io/crates/fastrand/2.5.0): Apache-2.0 OR MIT
 - [fdeflate 0.3.7](https://crates.io/crates/fdeflate/0.3.7): MIT OR Apache-2.0
+- [filetime 0.2.29](https://crates.io/crates/filetime/0.2.29): MIT/Apache-2.0
 - [flate2 1.1.10](https://crates.io/crates/flate2/1.1.10): MIT OR Apache-2.0
 - [fnv 1.0.7](https://crates.io/crates/fnv/1.0.7): Apache-2.0 / MIT
 - [form_urlencoded 1.2.2](https://crates.io/crates/form_urlencoded/1.2.2): MIT OR Apache-2.0
@@ -3564,6 +3565,7 @@ The npm packages and Rust crates in gachamod and gachamod setup. The source of e
 - [string_cache 0.9.0](https://crates.io/crates/string_cache/0.9.0): MIT OR Apache-2.0
 - [sync_wrapper 1.0.2](https://crates.io/crates/sync_wrapper/1.0.2): Apache-2.0
 - [tao 0.37.2](https://crates.io/crates/tao/0.37.2): Apache-2.0
+- [tar 0.4.46](https://crates.io/crates/tar/0.4.46): MIT OR Apache-2.0
 - [tauri 2.12.5](https://crates.io/crates/tauri/2.12.5): Apache-2.0 OR MIT
 - [tauri-plugin-dialog 2.8.4](https://crates.io/crates/tauri-plugin-dialog/2.8.4): Apache-2.0 OR MIT
 - [tauri-plugin-fs 2.7.1](https://crates.io/crates/tauri-plugin-fs/2.7.1): Apache-2.0 OR MIT

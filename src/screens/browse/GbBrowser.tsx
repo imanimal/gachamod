@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { errorText, type GameId, type GameState } from "../../lib/api";
 import { aiShown, askAi, useAiShow } from "../../lib/ai";
-import { categories, filterHq, isAbort, isUnfiled, kindCategory, listByCreators, listMods, listOther, modsByNamedCreator, otherPlaces, useCharacterListOrNull, wordsFirst, type GbCard, type GbCategoryRef, type GbKind, type OtherPlaces } from "../../lib/gamebanana";
+import { categories, creatorPages, filterHq, inOrder, isAbort, isUnfiled, kindCategory, listByCreators, listMods, listOther, modsByNamedCreator, otherPlaces, useCharacterListOrNull, wordsFirst, type GbCard, type GbCategoryRef, type GbKind, type OtherPlaces } from "../../lib/gamebanana";
 import { oxford } from "../../lib/notes";
 import { ideasTask, surpriseMe } from "../../lib/recommend";
 import { ratingChoicesPref, useCreators, useHiddenMods, useNsfw, type NsfwMode } from "../../lib/prefs";
@@ -139,17 +139,22 @@ function usePages(q: Query | null, key: string, shown: (c: GbCard) => boolean, w
       first.forEach((p) => p.catch(() => {}));
       if (q.followed) {
         if (!q.followed.length) { complete = true; put(false); return; }
-        const r = await listByCreators(q.followed, { gbGameId: q.gbId, sort, categoryId: q.categoryId, search: q.search, signal });
-        let list = r.items;
-        if (q.hq) { const before = list.length; list = await filterHq(list, q.gbId, prio, signal, q.kind); dropped = before - list.length; }
-        items = list; page = 1; complete = true;
-        put(false);
+        // the newest of the first creators show while the others are asked for, and what came stays when some don't come
+        let failed: unknown = null;
+        dropped = 0;
+        for await (const p of creatorPages(q.followed, { gbGameId: q.gbId, sort, categoryId: q.categoryId, search: q.search, signal })) {
+          items = inOrder([...items, ...await take(p.items)], sort);
+          failed ??= p.failed;
+          put(true);
+        }
+        page = 1; complete = !failed;
+        put(false, failed ? errorText(failed) : null);
         return;
       }
       // creators the user prioritized come first: their best matches for this view, once, at the top
       if (reset && q.prio.length) {
         try {
-          const r = await listByCreators(q.prio, { gbGameId: q.gbId, sort, categoryId: q.categoryId, search: q.search, signal });
+          const r = await listByCreators(q.prio.slice(0, 60), { gbGameId: q.gbId, sort, categoryId: q.categoryId, search: q.search, signal });
           pinned = r.items.filter((i) => shownRef.current(i)).slice(0, 6);
           pinned.forEach((i) => seen.add(i.id));
         } catch (e) { if (isAbort(e)) throw e; }

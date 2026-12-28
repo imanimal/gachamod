@@ -36,8 +36,8 @@ describe("the cards", () => {
       lint: [lint("versions", problem("overlap", "bad", fix("keep"))), lint("library", problem("missing_library", "warn", fix("find"))), lint("empty", problem("bad_ini", "bad")), lint("loose", problem("bad_ini", "bad")),
         lint("texture", problem("missing_file", "warn")), lint("fps", problem("global_trigger", "warn"))],
     });
-    expect(acts(list).sort()).toEqual(["m:checked fix", "m:empty download", "m:fixer try", "m:library go", "m:loose search", "m:maybe try", "m:newer update", "m:versions choose", "m:wrong back"]);
-    expect(acts(none).sort()).toEqual(["m:author wait", "m:fps open", "m:nobody wait", "m:texture download", "m:tried wait"]);
+    expect(acts(list).sort()).toEqual(["m:checked fix", "m:empty download", "m:fixer try", "m:library go", "m:maybe try", "m:newer update", "m:versions choose", "m:wrong back"]);
+    expect(acts(none).sort()).toEqual(["m:author wait", "m:fps open", "m:loose open", "m:nobody wait", "m:texture download", "m:tried wait"]);
   });
 
   it("put mods that are on first, then what shows wrong in game", () => {
@@ -55,15 +55,23 @@ describe("the cards", () => {
   });
 
   it("name only the mod whose key always works, and end that with one press", () => {
-    const key = (modId: string, onScreen: boolean, fixable = true) => ({ modId, name: modId, what: "Top", onScreen, fixable });
-    const clash = (keys: unknown[]) => ({ label: "Alt+Up", keys, others: [{ modId: "x", name: "x" }, { modId: "y", name: "y" }] }) as unknown as KeyClash;
-    const [one] = build({ list: [mod("a"), mod("x"), mod("y")], clashes: [clash([key("a", false)])] }).fix;
+    const key = (modId: string, onScreen: boolean, more = {}) => ({ modId, name: modId, what: "Top", onScreen, ...more });
+    const clash = (fix: "check" | "key", keys: unknown[]) => ({ label: "Alt+Up", keys, fix, others: [{ modId: "x", name: "x" }, { modId: "y", name: "y" }] }) as unknown as KeyClash;
+    const [one] = build({ list: [mod("a"), mod("x"), mod("y")], clashes: [clash("check", [key("a", false)])] }).fix;
     expect([one!.act, one!.type === "keys" && one!.mods.map((m) => m.modId)]).toEqual(["gate", ["a"]]);
-    // two of one character both wait, and a mod whose files can't take the check: the player gives one another key
-    expect(build({ clashes: [clash([key("a", true), key("b", true)])] }).fix[0]!.act).toBe("choose");
-    expect(build({ clashes: [clash([key("a", false, false)])] }).fix[0]!.act).toBe("choose");
-    // one that can is enough for the press, which does the ones it can
-    expect(build({ clashes: [clash([key("a", false), key("b", false, false)])] }).fix[0]!.act).toBe("gate");
+    // mods that can be on screen together: waiting changes nothing, whether they wait already or not. One gets a free key, and
+    // where none is free the player gives it one
+    for (const onScreen of [true, false]) {
+      expect(build({ clashes: [clash("key", [key("a", onScreen, { fixable: true }), key("b", onScreen, { fixable: true, moves: true, to: "ctrl VK_F8" })])] }).fix[0]!.act).toBe("free");
+      expect(build({ clashes: [clash("key", [key("a", onScreen, { fixable: true }), key("b", onScreen, { fixable: true, moves: true, to: null })])] }).fix[0]!.act).toBe("choose");
+    }
+  });
+
+  it("keep what waiting ends apart from what another key ends, also for the same mods and key", () => {
+    const clash = (fix: "check" | "key") => ({ label: "J", fix, keys: ["a", "b"].map((modId) => ({ modId, name: modId, what: "Top", onScreen: false, moves: fix === "key" && modId === "b", to: fix === "key" && modId === "b" ? "ctrl VK_F8" : null })), others: [] }) as unknown as KeyClash;
+    const both = [clash("key"), clash("check")];
+    expect(build({ clashes: both }).fix.map((c) => [c.id, c.act]).sort()).toEqual([["k:a+b", "free"], ["k:a+b|check", "gate"]]);
+    expect(new Set(both.map(clashKey)).size).toBe(2);
   });
 
   it("put every key the same mods share on one card, after everything that is broken", () => {
@@ -90,8 +98,9 @@ describe("the cards", () => {
   it("offer the download again under To fix for a mod without its body, and for a texture under No fix", () => {
     const { fix: list, none } = build({ list: [mod("tea"), mod("own", { source: null }), mod("shine")], lint: [
       lint("tea", problem("missing_file", "bad"), problem("missing_file", "warn")), lint("own", problem("missing_file", "bad")), lint("shine", problem("missing_file", "warn"))] });
-    expect(acts(list).sort()).toEqual(["m:own search", "m:tea download"]);
-    expect(acts(none)).toEqual(["m:shine download"]);
+    expect(acts(list)).toEqual(["m:tea download"]);
+    // one without a page has nothing to download again: a search by name is no fix
+    expect(acts(none).sort()).toEqual(["m:own open", "m:shine download"]);
     expect([...list, ...none].filter((c) => c.type === "mod" && notWorking(c)).map((c) => c.id).sort()).toEqual(["m:own", "m:tea"]);
   });
 

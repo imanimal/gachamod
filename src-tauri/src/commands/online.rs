@@ -282,7 +282,7 @@ pub async fn fix_move_in(app: tauri::AppHandle, st: State<'_, AppState>, game: S
 /// download step, so it gets the same progress, variant picker and toasts. Folders are copied, never moved.
 /// `choose` (candidate keys) applies when there is one path. Returns right away; results arrive as queue events.
 #[tauri::command]
-pub async fn install_local(app: tauri::AppHandle, st: State<'_, AppState>, game: String, paths: Vec<String>, choose: Vec<String>) -> Result<InstallOutcome> {
+pub async fn install_local(app: tauri::AppHandle, st: State<'_, AppState>, game: String, paths: Vec<String>, choose: Vec<String>, again: Option<bool>) -> Result<InstallOutcome> {
     if gacha_core::games::def(&game).is_none() { return Err(Error::Invalid("Pick a game first".into())); }
     let paths: Vec<String> = paths.into_iter().filter(|p| !p.trim().is_empty()).collect();
     if paths.is_empty() { return Err(Error::Invalid("Nothing to install".into())); }
@@ -298,7 +298,7 @@ pub async fn install_local(app: tauri::AppHandle, st: State<'_, AppState>, game:
         let req = QueueRequest {
             game: game.clone(), file_name, local_path: Some(p.clone()),
             size: std::fs::metadata(path).map(|m| if m.is_file() { m.len() } else { 0 }).unwrap_or(0),
-            meta: InstallMeta { name: Some(name), ..Default::default() }, ..Default::default()
+            meta: InstallMeta { name: Some(name), again: again == Some(true), ..Default::default() }, ..Default::default()
         };
         let item = {
             let mut q = lk(&st.queue);

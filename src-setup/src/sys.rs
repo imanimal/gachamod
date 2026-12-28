@@ -43,6 +43,12 @@ fn still_there(entry: Option<PathBuf>, last: Option<PathBuf>) -> Option<PathBuf>
 /// The folder gachamod was last installed in.
 fn last_dir() -> Option<PathBuf> { hkcu().open_subkey_with_flags(DIR_KEY, KEY_READ).ok()?.get_value::<String, _>("").ok().filter(|s| !s.is_empty()).map(PathBuf::from) }
 
+/// Windows is set to light for apps.
+pub fn windows_is_light() -> bool {
+    hkcu().open_subkey_with_flags(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", KEY_READ).ok()
+        .and_then(|k| k.get_value::<u32, _>("AppsUseLightTheme").ok()) == Some(1)
+}
+
 pub fn local_appdata() -> PathBuf { std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir) }
 pub fn roaming_appdata() -> PathBuf { std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir) }
 /// Where NSIS installs for one Windows account.

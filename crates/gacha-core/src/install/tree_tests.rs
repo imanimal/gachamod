@@ -246,6 +246,39 @@ fn real_pages_with_a_file_beside_the_main_one() {
     }
 }
 
+/// A repair of the same page that draws by itself (the hair's textures) can't go into the mod: it stands beside it as its sub-mod, on
+/// together, without a conflict over the parts both name. Two mods that don't belong together still have one.
+#[test]
+fn a_repair_that_draws_by_itself_stands_beside_its_mod() {
+    let t = Tmp::new("treefix");
+    let (db, data) = (test_db(&t.0.join("Mods")), t.0.join("data"));
+    let coat = |hash: &str| [("Coat/coat.ini", draws("Coat", hash)), ("Coat/Coat.ib", "x".into())];
+    let glow = "[TextureOverrideHair]\nhash = 53cdac6c\nrun = CommandListSkinTexture\nmatch_priority = 0\n[TextureOverride1]\nhash = 5f107420\nthis = Resource1\n[Resource1]\nfilename = 1.dds\n";
+    let put = |meta: &InstallMeta, files: &[(&str, &str)]| {
+        let m = install(&db, &data, meta, files).installed.remove(0);
+        crate::library::set_enabled(&db.lock().unwrap(), "zzz", std::slice::from_ref(&m.id), true).unwrap();
+        m.id
+    };
+    let c = coat("53cdac6c");
+    let main = put(&page("Coat", 71), &c.each_ref().map(|(p, s): &(&str, String)| (*p, s.as_str())));
+    let fix = [("glow/1.ini", glow), ("glow/1.dds", "x")];
+    let id = put(&InstallMeta { goes_with: Some(main.clone()), ..page("Coat (fix)", 71) }, &fix);
+    let rows = || crate::library::list(&db.lock().unwrap(), "zzz").unwrap();
+    let of = |id: &str| { let m = rows().into_iter().find(|m| m.id == id).unwrap(); (m.name.clone(), m.enabled, m.conflicts, m.parent) };
+    assert_eq!(of(&main), ("Coat".into(), true, 0, None));
+    assert_eq!(of(&id), ("Coat (fix)".into(), true, 0, Some(main.clone())));
+    assert!(crate::ini::conflicts(&db.lock().unwrap(), "zzz").unwrap().is_empty());
+    // unlinked by the player they are two mods that change the same parts
+    let link = |parent: &str| crate::library::update_meta(&db.lock().unwrap(), "zzz", &id, &crate::library::MetaPatch { parent: Some(parent.into()), ..Default::default() }).unwrap().conflicts;
+    assert_eq!((link(""), of(&main).2), (1, 1));
+    assert_eq!((link(&main), of(&main).2), (0, 0));
+    // the same files from another page say it
+    let other = put(&page("Hair", 72), &fix);
+    assert_eq!((of(&other).2, of(&other).3), (2, None));
+    // one whose mod is gone meanwhile is a mod like any other
+    assert_eq!(of(&put(&InstallMeta { goes_with: Some("gone".into()), ..page("Late", 73) }, &[("a.ini", "[TextureOverrideA]\nhash = 0a0b0c0d\nhandling = skip\n")])).3, None);
+}
+
 /// A file from anywhere, dropped on the wrong game: nothing goes in, and the button installs it in its own.
 #[test]
 fn a_mod_for_another_game() {

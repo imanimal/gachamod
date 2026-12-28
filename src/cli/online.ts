@@ -154,14 +154,18 @@ async function through(c: Ctx, g: GameState, rows: number[], pick?: string): Pro
       ended = await follow(c, rows);
     }
     const ids = ended.flatMap((i) => (i.state === "done" ? i.modIds : []));
-    if (ids.length && (await enableNewPref.ready, enableNewPref.get())) await listening.wait();
+    if (ended.some((i) => i.state === "done" && !i.note && i.modIds.length) && (await enableNewPref.ready, enableNewPref.get())) await listening.wait();
     const mods = (await library.list(g.id)).filter((m) => ids.includes(m.id));
     emitApp({ type: "library-refresh", game: g.id });
     const wrong = ended.flatMap((i) => (i.state === "failed" ? [`${nameOf(i)} didn't install: ${i.message}`] : i.state === "cancelled" ? [`${nameOf(i)} was cancelled`] : []));
     const waiting = ended.filter((i): i is QueueItem & { state: "needsChoice" } => i.state === "needsChoice");
     const other = ended.flatMap((i) => (i.state === "done" && i.elsewhere ? [`${nameOf(i)}: ${i.elsewhere}`] : []));
-    const text = lines(...mods.map((m) => `Installed ${m.name}${m.character ? ` (${m.character})` : ""}, ${m.enabled ? "on" : "off"}. id: ${m.id}`), ...other, ...wrong, ...waiting.map(partsText));
-    const data = { game: g.id, installed: mods.map(modData), notMods: other, failed: wrong, waiting: waiting.map((i) => ({ download: i.id, name: nameOf(i), onlyOne: !!i.looks || !!i.home, intoAMod: !!i.home, parts: partsData(i.candidates) })) };
+    // no new mod: the files are in Mods already, or went into a mod that was here
+    const said = ended.filter((i): i is QueueItem & { state: "done" } => i.state === "done" && !!i.note && !i.elsewhere), old = (id: string) => said.some((i) => i.modIds.includes(id)) && !ended.some((i) => i.state === "done" && !i.note && i.modIds.includes(id));
+    const fresh = mods.filter((m) => !old(m.id)), already = mods.filter((m) => said.some((i) => i.here && i.modIds.includes(m.id)));
+    const text = lines(...fresh.map((m) => `Installed ${m.name}${m.character ? ` (${m.character})` : ""}, ${m.enabled ? "on" : "off"}. id: ${m.id}`),
+      ...said.map((i) => `${i.note}. ${i.here ? "--again installs it once more. " : ""}${i.modIds.map((id) => `id: ${id}`).join(", ")}`.trim()), ...other, ...wrong, ...waiting.map(partsText));
+    const data = { game: g.id, installed: fresh.map(modData), ...(already.length ? { already: modData(already[0]!) } : {}), notMods: other, failed: wrong, waiting: waiting.map((i) => ({ download: i.id, name: nameOf(i), onlyOne: !!i.looks || !!i.home, intoAMod: !!i.home, parts: partsData(i.candidates) })) };
     if (waiting.length) throw new No(text, "ask", data);
     if (wrong.length) throw new No(text, "failed", data);
     return { text: text || "Done", data };
@@ -176,7 +180,7 @@ async function add(c: Ctx, asked: string): Promise<{ g: GameState; rows: number[
     const g = await readyGame(c);
     if (isPackFile(asked)) throw new No("That's a file with somebody's shared mods. Open it in gachamod, which shows what is in it first", "arguments");
     const before = new Set((await queue.get()).items.map((i) => i.id));
-    await installs.local(g.id, [asked]);
+    await installs.local(g.id, [asked], [], c.has("again"));
     return { g, rows: (await queue.get()).items.filter((i) => !before.has(i.id) || (i.req.localPath === asked && !over(i))).map((i) => i.id) };
   }
   const { mod, fileId } = await pageOf(asked), where = linkGame(mod, allGames(), c.opt("game") ? await gameNamed(c.opt("game")!) : currentGame());

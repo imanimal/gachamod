@@ -11,7 +11,7 @@ use crate::install::{place, place_all};
 use crate::library::MetaPatch;
 use crate::model::{ModSource, ProfilePatch};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 struct Pc { pub root: PathBuf, pub db: Shared }
 impl Drop for Pc {
@@ -21,8 +21,22 @@ impl Drop for Pc {
     }
 }
 
-/// Run a test in a thread of its own and fail it after three minutes, so a wait that never ends doesn't hold up everybody.
+/// How many of these tests run now. Every install waits for the one before it (`install::PLACING`), so with twenty of them at once each
+/// takes minutes: they take turns, four at a time.
+static RUNNING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+struct Turn;
+impl Turn {
+    fn wait() -> Turn {
+        let mut n = RUNNING.1.wait_while(RUNNING.0.lock().unwrap(), |n| *n >= 4).unwrap();
+        *n += 1;
+        Turn
+    }
+}
+impl Drop for Turn { fn drop(&mut self) { *RUNNING.0.lock().unwrap() -= 1; RUNNING.1.notify_one(); } }
+
+/// Run a test in a thread of its own and fail it three minutes after its turn came, so a wait that never ends doesn't hold up everybody.
 fn in_time(test: impl FnOnce() + Send + 'static) {
+    let _turn = Turn::wait();
     let (tx, rx) = std::sync::mpsc::channel();
     let t = std::thread::spawn(move || { test(); let _ = tx.send(()); });
     match rx.recv_timeout(std::time::Duration::from_secs(180)) {

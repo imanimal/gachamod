@@ -22,7 +22,7 @@ import "./skintabs.css";
 function Tag({ game, character, outfit, browse, className }: { game: GameId; character: string; outfit: Outfit; browse?: boolean; className?: string }) {
   const name = character;
   const tip = browse
-    ? t("Made for {name}'s {outfit} outfit, so it only shows while {name} wears that outfit in game. Click to list your mods for it", { name, outfit: outfit.name })
+    ? t("The name says this is for {name}'s {outfit} outfit, so it should only show while {name} wears that outfit in game. Click to list your mods for it", { name, outfit: outfit.name })
     : t("Made for {name}'s {outfit} outfit, so it only shows while {name} wears that outfit in game. Click to list {name}'s mods for it. If it's wrong, change it under Outfit in the mod's menu", { name, outfit: outfit.name });
   return (
     <Badge tone="muted" icon="shirt" className={`outfit-tag${className ? ` ${className}` : ""}`} title={tip}

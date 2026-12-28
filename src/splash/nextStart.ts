@@ -11,7 +11,7 @@ import { subscribeTheme } from "../lib/theme";
 import { getZoom } from "../lib/zoom";
 import { blank, netOf, pixels } from "./draw";
 import { drawFirst, enliven, moving, paint, underWords, type Drawn, type Over } from "./first";
-import { keepSeed, nextOpening, opened, splashOver } from "./splash";
+import { keepSeed, lookNow, nextOpening, opened, splashOver } from "./splash";
 import { pickTip } from "./tips";
 
 /** The size a start gives the window (tauri.conf.json, nextStart.test.ts compares). */
@@ -83,16 +83,23 @@ export async function pictures(d: Drawn, scale: number): Promise<Record<string, 
   };
 }
 
+/** What the picture has to be the same in as the start that shows it. */
+export function lookKey(id: string | null): string {
+  const { scheme, accent, tint, u } = lookNow(id);
+  return JSON.stringify([scheme, tint ? accent : 0, tint ?? 0, u, devicePixelRatio || 1, getZoom(), document.documentElement.lang]);
+}
+
 async function make(): Promise<void> {
   let tip = pickTip();
   // a link can't be clicked in a picture
   while (tip.link) tip = pickTip();
   const k = devicePixelRatio || 1, zoom = getZoom(), seed = Math.floor(Math.random() * 2 ** 31), [w, h] = nextWindow(screen, opened);
   const id = nextOpening();
+  const look = lookKey(id);
   const d = await drawFirst(id, w / zoom, h / zoom, k, seed, tip, true);
   await enliven(d, true);
-  await about.saveFirst({ tip: tip.id, opening: id, art: (ART as Record<string, number>)[id ?? ""], ...await pictures(d, k / zoom) });
-  keepSeed(seed);
+  await about.saveFirst({ tip: tip.id, opening: id, look, art: (ART as Record<string, number>)[id ?? ""], ...await pictures(d, k / zoom) });
+  keepSeed(id, seed);
 }
 
 /** Keep the next start's first screen up to date (once, in the main window). */
@@ -100,7 +107,12 @@ export function installNextStart() {
   if (!inTauri() || isMenuWindow()) return;
   let timer = 0, going = Promise.resolve();
   // one after the other: the last look is the one that stays
-  const soon = () => { clearTimeout(timer); timer = window.setTimeout(() => { going = going.then(make).catch((e: unknown) => console.warn("first screen", e)); }, 1500); };
+  const soon = () => {
+    // at once: the window may close before the picture is painted (a game switched to and played)
+    const id = nextOpening();
+    void about.nextFirst(id, lookKey(id)).catch(() => {});
+    clearTimeout(timer); timer = window.setTimeout(() => { going = going.then(make).catch((e: unknown) => console.warn("first screen", e)); }, 1500);
+  };
   void splashOver.then(() => {
     soon();
     subscribeTheme(soon);

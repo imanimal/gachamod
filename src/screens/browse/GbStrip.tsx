@@ -5,7 +5,7 @@
 // Owner: BROWSE area.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { errorText, type GameId } from "../../lib/api";
-import { filterHq, isAbort, listByCreators, listMods, modCards, useCharacterListOrNull, type GbCard, type GbSort } from "../../lib/gamebanana";
+import { creatorPages, filterHq, inOrder, isAbort, listMods, modCards, useCharacterListOrNull, type GbCard, type GbSort } from "../../lib/gamebanana";
 import { useCreators, useHiddenMods, useNsfw } from "../../lib/prefs";
 import { clearFirst, useAdult } from "../../lib/adult";
 import { allowedPicks, dislikesNow, gatherPicks, rankPicks } from "../../lib/recommend";
@@ -88,7 +88,7 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
     setItems(lastItems.get(key) ?? null); setError(null);
     (async () => {
       const base = { gbGameId: gs.gamebananaId, sort: sort === "foryou" ? "newest" as const : sort, categoryId: charId, search: query.character && !charId ? query.character : undefined, signal };
-      let out: GbCard[] = [];
+      let out: GbCard[] = [], missed = false;
       if (query.subscribed) {
         out = (await modCards(mine.map((s) => s.id), signal)).filter((m) => !m.game || m.game.id === gs.gamebananaId);
       } else if (sort === "foryou") {
@@ -101,8 +101,12 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
         if (query.hq) out = await filterHq(out, gs.gamebananaId, prio, signal);
       } else if (query.followed) {
         if (!subIds.length) { setItems([]); return; }
-        out = (await listByCreators(subIds, base)).items;
-        if (query.hq) out = await filterHq(out, gs.gamebananaId, prio, signal);
+        for await (const p of creatorPages(subIds, base)) {
+          out = inOrder([...out, ...(query.hq ? await filterHq(p.items, gs.gamebananaId, prio, signal) : p.items)], base.sort);
+          if (signal.aborted) return;
+          if (p.failed) { missed = true; setError(errorText(p.failed)); }
+          if (!lastItems.has(key)) setItems(out);
+        }
       } else {
         // counted after every filter; when the settings leave out most of what came (GameBanana has a lot of mods for
         // adults), a few more pages fill the section
@@ -117,6 +121,7 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
       }
       if (signal.aborted) return;
       const had = lastItems.get(key);
+      if (missed && (had?.length ?? 0) >= out.length) return;
       if (had && had.length === out.length && had.every((m, i) => m === out[i])) return;
       lastItems.delete(key);
       lastItems.set(key, out);
@@ -157,6 +162,13 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
   // the error's own button: signed out of GameBanana opens its settings (lib/places.ts)
   const fix = placeFor(error);
 
+  const wrong = (
+    <div className="gb-strip-msg hint">
+      {error}{" "}<button type="button" className="link-btn" onClick={() => setAttempt((a) => a + 1)}>{t("Try again")}</button>
+      {fix && <>{" "}<button type="button" className="link-btn" onClick={fix.run}>{fix.label}</button></>}
+    </div>
+  );
+
   const seeAll = more ?? (() => {
     if (sort === "foryou") openForYou();
     else openBrowse(game, { sort, hq: !!query.hq, followed: !!query.followed, character: query.character ?? null });
@@ -169,12 +181,7 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
         <span className="grow" />
         {!query.subscribed && <Button size="sm" variant="ghost" iconRight="chevron" onClick={seeAll} title={sort === "foryou" ? t("Shows every pick for you") : t("Open these in Browse")}>{t("See all")}</Button>}
       </header>
-      {error ? (
-        <div className="gb-strip-msg hint">
-          {error}{" "}<button type="button" className="link-btn" onClick={() => setAttempt((a) => a + 1)}>{t("Try again")}</button>
-          {fix && <>{" "}<button type="button" className="link-btn" onClick={fix.run}>{fix.label}</button></>}
-        </div>
-      ) : items && !shown.length ? (
+      {error && !shown.length ? wrong : items && !shown.length ? (
         <div className="gb-strip-msg hint">
           {query.followed && !subIds.length ? t("Follow creators (right-click a creator's name) and their new mods show here.") : t("Nothing new here right now.")}
           {why && <> {why}</>}
@@ -192,6 +199,7 @@ export function GbStrip({ game, title, query, more, big }: { game: GameId; title
           <ShowMore grid={grid} items=".gb-card" />
         </>
       )}
+      {error && shown.length > 0 && wrong}
       {why && !error && shown.length > 0 && <div className="gb-strip-msg hint">{why}</div>}
     </section>
   );

@@ -130,6 +130,11 @@ pub fn leave_lang_note(lang: &str) -> Result<(), String> {
         .map_err(|e| format!("Couldn't save the language for gachamod: {e}"))
 }
 
+/// Whether the page is a light one (src/setup/look.ts `schemeOf`): in the scheme that was picked, else as Windows is set.
+pub fn is_light(look: &Value, windows_light: bool) -> bool {
+    match look["scheme"].as_str().filter(|_| look["choice"].as_str() != Some("system")) { Some(s) => s == "light", None => windows_light }
+}
+
 /// The look for installing.
 pub fn for_install(asked: Option<&str>) -> Value {
     if let Some(l) = asked.and_then(|t| by_name(t, "asked")) { return l; }
@@ -167,6 +172,16 @@ mod tests {
         assert_eq!(theme(in_text("gachamod-setup.exe", "t")), "");
         // short words count only on their own
         assert_eq!(theme(in_text("https://example.com/reference/effects", "t")), "");
+    }
+
+    #[test]
+    fn light_as_picked_or_as_windows_is() {
+        let l = |v: Value| [is_light(&v, false), is_light(&v, true)];
+        assert_eq!(l(default()), [false, true]);
+        assert_eq!(l(json!({ "theme": "gi", "scheme": "light", "choice": "light" })), [true, true]);
+        assert_eq!(l(json!({ "theme": "gi", "scheme": "dark", "choice": "dark" })), [false, false]);
+        // from before Windows was changed
+        assert_eq!(l(json!({ "theme": "zzz", "scheme": "light", "choice": "system" })), [false, true]);
     }
 
     #[test]

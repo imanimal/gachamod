@@ -48,6 +48,9 @@ fn files_of(dir: &Path) -> Files {
     out
 }
 
+/// A mod's own files by name and size, for a quick look: two alike mods can still differ in what is in them.
+pub(super) fn shape(dir: &Path) -> u64 { key(&files_of(dir)) }
+
 fn key(files: &Files) -> u64 {
     let mut h = DefaultHasher::new();
     for (n, _, len) in files { n.hash(&mut h); len.hash(&mut h); }

@@ -317,13 +317,14 @@ gets the gaps filled (the roster in Mods: "Bring them in", with Undo). Files rea
 - Hestia: `⬢HESTIA/metadata.json` and `⬢HESTIA/Personal Note.txt`; a mod it turned off has its files in
   `<mod>/DISABLED_BY_HESTIA`.
 - EMMM: `info.json` and `preview_custom.<ext>` (pinned counts as favourite, `is_safe: false` as NSFW).
-- d3dxSkinManage-Plus: `.d3dxmeta/info.json` and its `previews` folder (age rating R or X is NSFW).
+- d3dxSkinManage-Plus: `.d3dxmod` says that a folder is one mod of its; a mod it exported has `.d3dxmeta/info.json` and
+  pictures (age rating R or X is NSFW).
 - Fairy's Secret Folder: `.zmm-meta.json`, and `category.json` in the `<Character> - <Skin>` folder above.
 - No Reload Mod Manager: `modname`, `modlink`, `icon.png`, `fav` and the group folder's `groupname`
   (`Mods/_MANAGED_/group_3/<mod>`).
-- WZMM `modmeta.json`, GIMM `GIMM.json(c)`.
+- WZMM `modmeta.json` (character "Other" is nobody), GIMM `GIMM.json(c)`, EFMI Mod Manager `.efmi_mod_manager/source.json`.
 A name that is a link becomes the mod's page. uyujkk's Integrated Mod Manager and HoyoModManagerGo keep nothing per
-mod (their details are in their own databases).
+mod (their details are in files of their own).
 
 ## Library (LIBRARY)
 
@@ -374,7 +375,9 @@ Rust: `library.rs` and `profiles.rs` as stubbed. Notes:
   turn-ons, profiles and hotkeys don't ask (the last one of each character wins, as before).
 - Sub-mods: `Sidecar.parent` (an id; `ModEntry.parent`) marks an add-on that goes with another mod (a hair recolour
   for one outfit). Set through update_meta `parent` ("" unlinks); a sub-mod's parent stands in when picked as a parent,
-  and a mod with sub-mods can't become one. Mods with the same root (parent or self) never trip the one-skin rule.
+  and a mod with sub-mods can't become one. Mods with the same root (parent or self) never trip the one-skin rule and
+  are never a conflict (`bodies::fit_together`), as one is made to go over the other. A repair that comes along with a
+  page's main file (`patchesFor`) and draws by itself is one from the start (`InstallMeta::goes_with`), "<mod> (fix)".
   Turning a sub-mod on turns its parent on; turning a parent off turns its sub-mods off and marks them
   `off_with_parent`, and turning it on again brings those back. Profile switches set states as saved, without these
   rules. UI: "Make sub-mod of" / "Unlink from X" in the mod menu, a "Sub-mod" tag on the card that opens the parent,
@@ -499,10 +502,11 @@ UI:
   - Views, with counts: To fix (a press here can help), No fix (nothing here can), Ignored (only while something is) and
     History. The search and the kind of problem narrow all of them. `fixes/cards.ts` decides view and button, from the best
     thing to press down. A mod only its author can repair says that first, whatever else is wrong: "Get the update" when there is a
-    newer file, else "Turn off and wait". Then the checked fixes ("Fix"), a newer file, a choice ("Choose a version", "Choose
+    newer file, else "Turn off and wait" ("Turn off" or "Hide" for a mod without a page). Then the checked fixes ("Fix"), a newer file, a choice ("Choose a version", "Choose
     one", "Change a key"), a fix nobody checked ("Try a fix"), a way elsewhere ("Get RabbitFX" and "Update XXMI" from
-    `modtools/libraries.ts`, "Turn on ..."), a new download. Shared keys come after everything that is broken; "Only while on screen"
-    does the mods that can take it and names the others.
+    `modtools/libraries.ts`, "Turn on ..."), a new download. Shared keys come after everything that is broken: "Only while on screen" for
+    mods that are never on screen together, "Use a free key" for mods of one character or one that can't wait (the first keeps its key), and
+    "Change a key" where no key is free. A name on a card opens that mod.
   - The cards stand still from a press until it is done and the pointer is off the cards (`fixes/still.ts`): a solved one says Done in its
     place, then the list sorts.
   - Every message about a fix counts what is left (`fixes/left.ts`): "Fixed 3 mods. 2 more still have another problem", "Fixed 1
@@ -775,7 +779,7 @@ Official outfits (outfits.rs, `data/characters/outfits.json` and `outfit-hashes.
 for an alternate outfit only shows while the character wears it, so `ModEntry.outfit` holds the outfit id a mod needs
 (null for the usual outfit) and `outfitSet` says the user picked it. The pick is the sidecar's `outfit` ("default" for
 the usual one), set with `MetaPatch.outfit` ("" finds it again). Without a pick, the mod's ini hashes decide, then its
-names; research.md, section 5, has the rules. The UI (screens/library/OutfitTag.tsx): a character with official
+names, where an outfit that a name adds with "+" or "&" says nothing; research.md, section 5, has the rules. The UI (screens/library/OutfitTag.tsx): a character with official
 outfits has tabs above its mods on its page (`SkinTabs`): Usual outfit first, then one per official outfit, each with its
 picture (the wiki's for the outfit's name, through lib/portraits.ts, else the character's) and a count. A mod is under
 its outfit's tab, and under Usual outfit when it has none, which includes a mod for the usual look and an outfit
@@ -1052,15 +1056,26 @@ What is read, per manager:
   `<Mods>\..\presets\<name>.json` (arrays of folder names).
 - Peaky Mod Manager: `%APPDATA%\peakymodmanager-v3\config.json` (`libraryPath`, `targetPath`); presets from its newest
   `<library>\Presets_Backup_<date>.json` (`{name: [folder names]}`), since the live ones are in localStorage.
-- WZMM: `%APPDATA%\wzmm\settings.json` (`xxmiPath`), off mods in `<ZZMI>\dismods`, groups
-  `%APPDATA%\wzmm\groups\<id>.json` (`{name, mods}`). Other variants in `modvars` stay where they are.
+- In `migrate/stores.rs`, each written against the manager's code:
+  - WZMM: `%APPDATA%\wzmm` `settings.json` (`xxmiPath`), `modmeta.json` and `dowlinks.json` (details by folder name), groups
+    `groups\<id>.json` (`{name, mods}`); off mods in `<ZZMI>\dismods`. A version in `modvars` that isn't the one in use
+    comes in off as "<mod> (<version>)", a version with several looks of which some are in use comes whole.
+  - GIMM: `%APPDATA%\gimm\config.json` (`modFolder`, `gimiFolder`); a mod is on when the folder with its inis is in Mods.
+  - HoyoModManagerGo: `%LOCALAPPDATA%\HoyoModManagerGo\cache\hmm.db` (`mod`, `tag`, `playlist`, `playlist_mod_cross_ref`), the
+    store root from `root_mod_dir` in its rosedb files (`wal_records`), else `cache\mods`. In
+    `<root>\<Genshin|StarRail|ZZZ|WuWa>\<character>\<folder>` the first thing that isn't `keymaps`, `textures` or `config`
+    is the mod, packed or a folder; copies in Mods as `<id>_<folder>`.
+  - Integrated Mod Manager by uyujkk: `beta-shell.json` and `config.ini` beside its program. An outfit is a preset of one
+    character, so its profile keeps the mods of the others that are on.
+  - d3dxSkinManage-Plus: `config\games.json`, `data\mod_index.db` and `data\presets.json`. Off mods are unpacked from their
+    containers, with the inis the player changed there laid over (`Outside::over`).
+  - FlairX Mod Manager: `Settings\` in its program folder; the mods in its own XXMI copy come in like a loader's.
+- Hestia (`migrate/hestia.rs`): `Mods_Archived` beside Mods comes in off, and each profile in `Mods_Profiles` becomes a profile here,
+  its mods copied unless the same one is in Mods or in a profile before it (by Hestia's id, file names and sizes). A packed one
+  shows its name and size, and is unpacked beside Mods for the import (`open_packed`).
 - GMM: `%APPDATA%\GenshinModManager\app_data*.sqlite` whose `settings.mods_folder_path` is this Mods folder; `assets`
   (name, description, author, category_tag by `folder_name`; `entities` for its character), `presets` and
   `preset_assets` (`is_enabled`).
-- GIMM: `%APPDATA%\gimm\config.json` (`modFolder`, `gimiFolder`); a mod is on when its copy is in Mods.
-- HoyoModManagerGo: `%LOCALAPPDATA%\HoyoModManagerGo\cache\hmm.db` (`mod`, `playlist`, `playlist_mod_cross_ref`), the
-  store root from `root_mod_dir` in its rosedb files, mods at `<root>\<Genshin|StarRail|ZZZ|WuWa>\<character>\<folder>`,
-  copies in Mods as `<id>_<folder>`.
 - SkinSelectImpact: a portable folder with `Data\App_Settings.json` (`<GS|SR|WW|ZZ|AE>_Mods_Path`), found where the
   user picked or one level under Desktop, Downloads, Documents, `%LOCALAPPDATA%` and the game's folders (two levels
   when the folder name has "skin"). Presets in `Data\<prefix>_Presets.json`: `[{Name, Mods: ["<character>/<mod>"]}]`
@@ -1069,8 +1084,9 @@ What is read, per manager:
 - EMMM: `%APPDATA%\com.reynalivan.emmm\app.db` (`games.mods_path`, `collections`, `collection_mods`: `mod_path`, or where
   `mods.folder_path` says `mod_id` is now). Left out: the hidden draft of each game
   (`collection_runtime_state.draft_collection_id`) and objects a collection has off (`collection_objects`).
-- Fairy's Secret Folder: its Settings > Backup file, picked by the user (`keys.mod_profiles`: JSON text of
-  `[{name, tab, enabledModRelativePaths}]`, paths from `Mods\<tab's folder>`; `keys.favoriteMods`).
+- Fairy's Secret Folder: its Settings > Backup file, picked by the user or the newest `zzz_mod_hub_backup_*.json` in the
+  usual places whose `keys.mods_path` is this Mods folder (`keys.mod_profiles`: JSON text of
+  `[{name, description, tab, enabledModRelativePaths}]`, paths from `Mods\<tab's folder>`; `keys.favoriteMods`).
 - WuWa Mod Manager: `<Mods>\presets.json` (`{presets: {id: {name, enabled_mods}}}`, ids from each mod.json).
 - GB Mod Manager: `%USERPROFILE%\.gb-mod-manager\store.json` (`mods: {id, name, gameId, gbId, installPath, enabled}`; `id` is
   the mod's on GameBanana, `gbId` only there when set by hand). Mods an older version kept for all games in
@@ -1082,8 +1098,8 @@ What is read, per manager:
   `sourceDir`) its store is outside Mods: those mods come in here, as copies.
   This row shows only when IMM has no mods left to move; otherwise imm.rs's move makes the profiles. IMM 1.x's
   folders ("DISABLED (Managed by IMM)", "Mods (Managed by IMM)") move like the current ones.
-- Any other link in Mods to a folder outside it: that folder is offered as "Another mod manager" (uyujkk's
-  Integrated Mod Manager, for one), all such folders in one row. A lone link to a folder of several mods is the
+- Any other link in Mods to a folder outside it: that folder is offered as "Another mod manager", all such folders in
+  one row. A lone link to a folder of several mods is the
   player's own and is left alone, and a drive, a folder holding Mods, Downloads, Documents and the like are never
   taken for a library: what else sits there can be another game's mods, or Mods itself.
 - No manager (`migrate/loaders.rs`): a folder with a d3dx.ini and Mods (or the folder its `include_recursive` names), and a
@@ -1117,16 +1133,17 @@ What is read, per manager:
     `resources\mods\<SHA>` when there is no folder; `resources\preview\<SHA>.*` becomes the preview.
   - ACGCAG (Genshin, portable): `acgcag_mods\<id>\<id>.json`; installed mods (`3dmigoto\Mods\<id>`) on, the rest
     unpacked from their archives, off, with the GameBanana link.
-  - Folders of off mods beside Mods: `disabledMods` (Simple ModSwapper), `Disabled_Mods` (EFMI Mod Manager),
-    `Mods Disabled` (Modmanager). Their mods come in off.
+  - Folders of off mods beside Mods: `disabledMods` and `brokenMods` (Simple ModSwapper, with `mod_presets.json` and
+    `modswapper.json`), `Disabled_Mods` (EFMI Mod Manager, with `mod_manager_config.json`), `Mods Disabled` (Modmanager, which
+    keeps every mod there: one that is in Mods too is on).
   A packed mod is unpacked into place (its archive stays), and a picture a manager keeps outside the mod is copied in
-  as `preview.<ext>` when the mod has none. A reader's character goes on a mod with no character yet (roster match).
+  as `preview.<ext>` when the mod has none. One the player picked (`Source::pictures`) goes in front of the mod's own, which
+  Undo puts back. A reader's character goes on a mod with no character yet (roster match).
 
-A new manager is a reader function added to `READERS` in migrate.rs (or `migrate/readers.rs`), with a fake library in
-`fixtures/managers.rs` and a test in `migrate/fixture_tests.rs`. docs/managers.md lists every manager known, what it
-keeps where and whether gachamod imports it. Not brought over: Hestia's profiles (full copies of Mods), MIMM's slot
-groups (it rewrites inis), WZMM's variants, FlairX's own XXMI folder, d3dxSkinManage-Plus's packed mods and presets
-(its deployed mods come in), Simple ModSwapper's profiles.
+A new manager is a reader function added to `READERS` in migrate.rs, written against the manager's code, with a fake library in
+`fixtures/managers.rs`, a test in `migrate/fixture_tests.rs` and one with files in the manager's exact shape in
+`migrate/store_tests.rs`. docs/managers.md lists every manager known, what it keeps where, what it was compared with and what
+stays behind.
 
 In a sandbox copy (sandbox.rs), %APPDATA%, %LOCALAPPDATA% and %USERPROFILE% are the sandbox's stand-ins
 (`migrate::profile_dir`, used by imm.rs and nrmm.rs too), so detection never reads the real ones.
@@ -1398,7 +1415,8 @@ Filters popover; the banner's Not interested, with Undo and a link to that setti
 - One component, `GbBrowser { game, embedded?, onExpand?, character? }`, is the Browse page, the Home section
   (fixed height, Expand keeps the filters because they live in the per-game store) and the character page list
   (character fixed). `GbStrip` is a Home section: a grid that wraps and shows its first rows with Show more under it
-  (`big` for the main sections: larger heading and cards, two rows), with "See all".
+  (`big` for the main sections: larger heading and cards, two rows), with "See all". Both read the creators somebody follows in groups of 8
+  (`creatorPages`), each shown as it comes, slower after the first 64; one that doesn't come is said, and Try again asks only for what is missing.
 - Which filters stay (`screens/browse/state.ts`, top): Browse, Home's small browser and each character's or type's
   Online tab have a set of their own. Back and Forward bring a page back as it was, filters and place (each step of the
   history keeps its own, `BrowseStep`). One of the player's own mods is never a step of its own: Back goes to the page it was opened on, a character's say, while a closed mod page of Browse's can be opened again. Browse from the sidebar is as it was left for half an hour, unless it was left with
@@ -1540,7 +1558,7 @@ Filters popover; the banner's Not interested, with Undo and a link to that setti
   copied". `ModPageLink` (ui/Links.tsx) has Copy link first too.
 - A mod without a page (put in by hand, from another manager) gets one by its preview (browse/findPage.ts, the comparing and what it was
   measured on in lib/pictureMatch.ts). Every picture a card or a mod's page shows is compared with the previews of those mods while the page
-  is idle; nothing is asked for. "Find on GameBanana" (Mods, Problems) also asks for the character's list, three pages at most. Linked by itself
+  is idle; nothing is asked for. "Find on GameBanana" (a mod's menu, never as a fix in Problems) also asks for the character's list, three pages at most. Linked by itself
   only when it is the same picture, the name or the character fits, and one page alone does that: one Undo step and "Found the GameBanana
   page of {n} mods" for all of a scroll. Anything less is asked over that search's results ("Is this {mod}?"), never by itself. Undo, and
   Remove the GameBanana link in a mod's menu, mark the mod (`noPage`): none is found for it by itself any more.

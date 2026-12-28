@@ -348,6 +348,7 @@ export function registerSystemDemo() {
     dev_unwipe_user_config: () => undefined,
     app_data_dir: () => ROOT.replace("XXMI Launcher", "gachamod"),
     save_look: () => undefined,
+    first_screen_next: () => undefined,
     first_screen_save: () => undefined,
     setup_available: () => true,
     setup_open: () => undefined,

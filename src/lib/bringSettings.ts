@@ -66,7 +66,6 @@ const LEFT: Record<string, () => string> = {
   ownCharacters: () => t("characters you added"),
   commands: () => t("commands"),
   categories: () => t("your own categories"),
-  profileCopies: () => t("profiles that are copies of all mods"),
   launchWords: () => t("Aurora's launch arguments"),
   screenshots: () => t("favourite screenshots"),
   graphics: () => t("the ReShade and OptiScaler switches"),

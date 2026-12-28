@@ -1065,7 +1065,7 @@ function Menu({ game, state, opened, openTab, covers }: { game: GameId; state: G
         ) : tab === "keys" ? (
           <KeysTab key={keysQ} query={keysQ} game={game} list={kl.list} error={kl.error} order={order} onScreen={before?.names ?? onNow} since={before?.at ?? null} keyless={keyless} opened={opened} look={look} modOf={modOf} onRetry={() => void kl.reload()} onMine={() => setTab("mine")} onSettings={openKeySettings} onSay={say} viewOf={viewOf} menuOf={menuOfId} onReset={(m) => void reset([m])} />
         ) : tab === "profiles" ? (
-          <ProfilesTab game={game} everyone={everyone} mods={mods} viewOf={viewOf} troubleOf={troubleOf} editing={editing} onEditing={setEditing} onSay={say} onApp={(id) => inApp({ view: "profiles", profile: id })}
+          <ProfilesTab game={game} everyone={everyone} mods={mods} viewOf={viewOf} troubleOf={troubleOf} editing={editing} onEditing={setEditing} onSay={say} onApp={(id) => inApp(id === null ? { view: "profiles" } : { view: "profiles", profile: id })}
             inUse={{ ring: ringAt, press: flip, bare, state: (w, m) => { const active = !!w.group?.active && w.group.mods.some((x) => x.modId === m.id && x.slot === w.group!.active); return stateOf(w, m.id, active || !!w.way?.has(m.id) || w.mods.some((x) => x.id === m.id && x.enabled), active); } }} />
         ) : tab === "problems" ? (
           // the app's own page, without its header

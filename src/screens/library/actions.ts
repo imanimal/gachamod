@@ -118,7 +118,8 @@ export async function setParent(game: GameId, mod: ModEntry, parent: string, all
   const place = parent ? livePlaceOf(game, mod.id) : null;
   const was = place && { mods: [{ id: mod.id, name: mod.name, on: mod.enabled, standby: !!mod.standby, live: place }] };
   try {
-    const run = async (p: string) => publish(game, { changed: [await library.updateMeta(game, mod.id, { parent: p })], removed: [], notes: [] });
+    // the other one's Conflict tag goes or comes back too
+    const run = async (p: string) => { publish(game, { changed: [await library.updateMeta(game, mod.id, { parent: p })], removed: [], notes: [] }); emitApp({ type: "library-refresh", game }); };
     await run(parent);
     record({
       label: parent ? t("Made {mod} a sub-mod of {parent}", { mod: mod.name, parent: name(parent) }) : t("{mod} is a separate mod again", { mod: mod.name }),

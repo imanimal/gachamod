@@ -45,6 +45,9 @@ pub struct InstallMeta {
     /// Mods the page says this one needs, or links to as the one it changes.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<NeededMod>,
+    /// The mod that these files of the same page go over: what can't go into it stands beside it as its sub-mod.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goes_with: Option<String>,
     /// The page has another file that can be the mod itself (more than an ini or two).
     pub others: bool,
     /// What the page says, as plain text (its first few thousand letters): a mod you have that is named there is the one a fix
@@ -1561,7 +1564,7 @@ fn place_inner(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Pa
     let base_name = meta.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| chosen[0].label.clone());
     // a bundle's own steps name each mod; a single mod says it is moving in
     progress(true, |p| if p.mods.is_empty() { p.step = format!("Moving {base_name} into the Mods folder"); p.total = 0; });
-    let (mods_dir, character, old, mut removed) = {
+    let (mods_dir, character, old, mut removed, parent) = {
         let d = lock(db)?;
         let mods_dir = crate::games::mods_dir(&d, game)?;
         let character = meta.character.clone().filter(|c| !c.trim().is_empty()).or_else(|| {
@@ -1574,7 +1577,8 @@ fn place_inner(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Pa
             (None, Some(src)) if src.mod_id > 0 => crate::library::removed_by_gb(&d, game, src.mod_id).unwrap_or_default(),
             _ => Vec::new(),
         };
-        (mods_dir, character, old, removed)
+        let parent = meta.goes_with.as_deref().and_then(|id| crate::library::get(&d, game, id).ok()).map(|m| m.root().to_string());
+        (mods_dir, character, old, removed, parent)
     };
     let group = sanitize_name(character.as_deref().or(meta.category.as_deref()).filter(|g| !g.trim().is_empty()).unwrap_or("Other"));
     let mut notes: Vec<String> = lib_note.into_iter().collect();
@@ -1616,7 +1620,7 @@ fn place_inner(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Pa
         let mut sidecar = Sidecar {
             format: 1, id: String::new(), name: name.clone(), character: character.clone(), source: meta.source.clone(),
             version: meta.version.clone().filter(|v| !v.is_empty()), installed_at: crate::db::now(), nsfw: meta.nsfw,
-            variant: (in_archive > 1 && !combined).then(|| cand.key.clone()), goes: meta.goes, ..Default::default()
+            variant: (in_archive > 1 && !combined).then(|| cand.key.clone()), goes: meta.goes, parent: parent.clone(), ..Default::default()
         };
         // shared settings: the sender's id (so their profiles find it), details and folder
         if let Some(s) = setup {

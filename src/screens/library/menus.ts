@@ -21,7 +21,7 @@ import {
   warmProfiles,
 } from "./actions";
 import { queuedNow } from "../browse/cardQueue";
-import { unlinkPage } from "../browse/findPage";
+import { findOnline, unlinkPage } from "../browse/findPage";
 import { copyModName } from "../browse/links";
 import { askLib } from "./LibDialogs";
 import { startRename } from "./renaming";
@@ -215,6 +215,7 @@ registerMenu("mod", ({ game, mod, selection }) => {
       !many && { label: t("Open folder"), icon: "folder", onClick: () => openFolder(mod) },
       !many && mod.source && { label: t("Open mod page"), icon: "browse", onClick: () => openModPage(mod) },
       !many && mod.source && { label: t("Open on GameBanana"), icon: "external", onClick: () => openOnGb(mod) },
+      !many && !mod.source && { label: t("Find on GameBanana"), icon: "search", title: t("Looks for the mod's page by name and picture. Link it, and you hear of updates"), onClick: () => findOnline({ modId: mod.id, name: mod.name }) },
       !many && mod.source && { label: t("Remove the GameBanana link"), icon: "x", title: t("For a mod linked to the wrong page. The mod gets no updates from there any more"), onClick: () => void unlinkPage(game, mod) },
       fetching > 0 && { label: t("Show in Downloads"), icon: "downloads", title: tn(fetching, "Getting {n} new version", "Getting {n} new versions"), onClick: () => go("downloads") },
       fromGb.length > 0 && { label: t("Check for updates"), icon: "update", onClick: () => void checkForUpdates(game, fromGb) },

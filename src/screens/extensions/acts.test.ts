@@ -17,7 +17,7 @@ vi.mock("./AskExtension", () => ({ permIcon: () => "shield", askPermissions: asy
   askAddMod: async (a: { mod: { name: string } }) => { asked.seen.push(a.mod.name); return asked.yes; } }));
 
 const { installDemo } = await import("../../lib/demo");
-const { extensions: api, library, modtools, profiles, queue } = await import("../../lib/api");
+const { extensions: api, library, modtools, profiles, queue, shell } = await import("../../lib/api");
 const { entries, redo, undo } = await import("../../lib/history");
 const { nsfwPref } = await import("../../lib/prefs");
 const { reloadExtensions, menuEntries, forGame } = await import("../../lib/extensions");
@@ -202,6 +202,19 @@ it("opens an app, a link or a page of gachamod only after a click", async () => 
   await expect(ask(ext, "openUrl", { url: "https://example.com/?mods=all" }, by)).rejects.toThrow("A link opens only when someone clicks");
   await expect(ask(ext, "go", { view: "browse", search: "what the page read" }, by)).rejects.toThrow("A page of gachamod opens only when someone clicks");
   expect(currentRoute()).toEqual(before);
+  // a page of GameBanana that gachamod has opens here, any other link in the browser
+  vi.stubGlobal("document", { querySelector: () => null });
+  const out = vi.spyOn(shell, "openUrl").mockResolvedValue();
+  await ask(ext, "openUrl", { url: "https://gamebanana.com/mods/527935" });
+  expect(currentRoute()).toMatchObject({ modId: 527935 });
+  await ask(ext, "openUrl", { url: "https://gamebanana.com/members/1994459" });
+  expect(currentRoute()).toMatchObject({ view: "browse", user: 1994459 });
+  expect(out).not.toHaveBeenCalled();
+  await ask(ext, "openUrl", { url: "https://gamebanana.com/tuts/19132" });
+  await ask(ext, "openUrl", { url: "https://example.com/" });
+  expect(out.mock.calls).toEqual([["https://gamebanana.com/tuts/19132"], ["https://example.com/"]]);
+  out.mockRestore();
+  vi.stubGlobal("document", undefined);
   // with a click the backend is asked, and the demo has no such app
   await expect(ask(ext, "openApp", { name: "Companion" })).rejects.toMatchObject({ message: "That app isn't installed" });
 });

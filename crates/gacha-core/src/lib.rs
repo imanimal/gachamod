@@ -89,6 +89,15 @@ pub use error::{Error, Result};
 
 pub const APP_NAME: &str = "gachamod";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Which build this is, counted up by scripts/release.mjs. Updates go by it and nobody sees it, so the version is whatever the owner
+/// wants to call a release, the same number twice too.
+pub const BUILD: u32 = {
+    let (text, mut n, mut i) = (include_bytes!("../build.txt"), 0, 0);
+    while i < text.len() { if text[i].is_ascii_digit() { n = n * 10 + (text[i] - b'0') as u32; } i += 1; }
+    n
+};
+/// Another one after every update, also when the version stayed the same.
+pub fn build_id() -> String { format!("{APP_VERSION}+{BUILD}") }
 /// Sent as the User-Agent to GameBanana and anything else the app calls.
 pub fn user_agent() -> String { format!("gachamod/{APP_VERSION}") }
 

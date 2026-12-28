@@ -575,6 +575,8 @@ impl Runner {
                 // the row also leads to a mod whose files the download replaced; it isn't new, so it isn't in `fresh`
                 let shown: Vec<String> = ids.iter().cloned().chain(o.replaced_in.as_ref().map(|m| m.id.clone())).collect();
                 let archive = item.archive.clone();
+                // nothing new went in (files that replaced a mod's own, or only a library the loader has): the notes say what happened
+                let nothing = o.installed.is_empty() && o.shader_fixes.is_none() && !o.notes.is_empty();
                 // a file that isn't a mod for the loader stays, for the button that shows it or puts it where it goes
                 let keep = keep_archives(&self.db) || o.elsewhere.is_some();
                 self.update(id, |i| {
@@ -582,13 +584,15 @@ impl Runner {
                     i.choose.clear();
                     if !keep && i.req.local_path.is_none() { i.archive = None; }
                     i.elsewhere = o.elsewhere.clone();
+                    i.note = (nothing && o.elsewhere.is_none()).then(|| o.notes.join(". "));
+                    i.here = o.here;
                     i.next = o.next.clone();
                     i.state = ItemState::Done { mod_ids: shown.clone() };
                 });
                 if !keep && item.req.local_path.is_none() { if let Some(a) = archive { remove_download(&self.data, Path::new(&a)); } }
                 // what goes over it (a new .ini for the game's last update) follows, now that its files are in
                 if !shown.is_empty() {
-                    if let Some(req) = item.follow_up() { let next = lk(&self.queue).add(req); persist(&self.db, &next); }
+                    if let Some(req) = item.follow_up(&ids) { let next = lk(&self.queue).add(req); persist(&self.db, &next); }
                     self.wake_waiting(&item.req.game, &o.installed);
                 }
                 self.emit();
@@ -614,8 +618,6 @@ impl Runner {
                     let old = gacha_core::library::trash_list(&lk(&self.db), &item.req.game).ok()?.into_iter().find(|t| t.mod_id == m.id && t.reason == "replaced")?;
                     Some(serde_json::json!({ "trash": old.id, "file": item.req.file_name, "how": if again { "again" } else if swapped { "swap" } else { "update" } }))
                 });
-                // nothing new went in (files that replaced a mod's own, or only a library the loader has): the notes say what happened
-                let nothing = o.installed.is_empty() && o.shader_fixes.is_none() && !o.notes.is_empty();
                 if nothing { text = o.notes.join(". "); }
                 else if !o.notes.is_empty() { text = format!("{text}. {}", o.notes.join(". ")); }
                 if !item.skipped.is_empty() { text = format!("{text}. Skipped {}, which had no mod in it", item.skipped.join(", ")); }

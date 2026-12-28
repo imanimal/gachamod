@@ -34,7 +34,7 @@ import { countOf, mainOf, updateFix, type Card, type ConflictCard, type KeysCard
 import { conflictList } from "./data";
 import { ActButton, MadeButtons, ModPicture } from "./FixCard";
 import { saidOf, whatWasDone, type Made } from "./made";
-import { REASONS, fileLine, outcomeWords, updateLine } from "./words";
+import { REASONS, fileLine, newKeys, outcomeWords, updateLine } from "./words";
 import { reportOf } from "./report";
 
 type Adult = (m: AdultInfo) => NsfwMode;
@@ -129,7 +129,7 @@ function ModBody({ game, card, adult, history }: { game: GameId; card: ModCard; 
           {p.fix?.kind === "keep" && <KeepRows game={game} m={m} p={p} />}
           {own && (
             <dl className="fix-facts">
-              <Fact label={t("What the fix does")}>{fixHint(game, p.fix!, m)}</Fact>
+              <Fact label={t("What the fix does")}>{fixHint(game, p.fix!)}</Fact>
               <Fact label={t("Made by")}>gachamod</Fact>
               <Checked yes={how !== "try"} votes={p.votes} />
             </dl>
@@ -191,6 +191,7 @@ function keyRows(keys: ClashKey[]): KeyRow[] {
 
 function KeysBody({ game, card, adult }: { game: GameId; card: KeysCard; adult: Adult }) {
   const [busy, setBusy] = useState<string | null>(null);
+  const check = card.clashes.every((c) => c.fix === "check");
   const all = card.clashes.flatMap((c) => c.keys), any = all.filter((k) => !k.onScreen), names = [...new Set(any.map((k) => k.modId))].map((id) => card.mods.find((m) => m.modId === id)?.name ?? "").filter(Boolean);
   const keys = oxford(card.clashes.map((c) => c.label)), others = [...new Map(card.clashes.flatMap((c) => c.others).map((o) => [o.modId, o])).values()].filter((o) => !all.some((k) => k.modId === o.modId));
   const edit = async (what: string, modId: string, job: () => Promise<KeyEdit>, fallback: string, brief: string) => {
@@ -207,23 +208,19 @@ function KeysBody({ game, card, adult }: { game: GameId; card: KeysCard; adult: 
         onBinding={(b) => void edit(`k${k.modId}`, k.modId, () => rebindAll(row, b), t("That's already the key"), t("Changed the key"))} />
     </div>
   ); };
-  const gate = (k: ClashKey) => (
-    <Button size="sm" busy={busy === `os${k.modId}`} disabled={!!busy && busy !== `os${k.modId}`}
-      title={t("Make {name}'s keys work only while {character} is on screen. Ends the clash unless the other mod is for the same character", { name: k.name, character: k.character ?? t("the character") })}
-      onClick={() => void edit(`os${k.modId}`, k.modId, () => modKeys.onScreen(game, k.modId, true), t("The toggles already work only while on screen"), t("Made the mod's toggles work only while on screen"))}>{t("Only while on screen")}</Button>
-  );
   return <>
-    {names.length > 0
+    {check
       ? <p>{tn(names.length, "{names} listens to {key} all the time, so the key also changes that mod while you play somebody else.", "{names} listen to {key} all the time, so the key also changes those mods while you play somebody else.", { names: oxford(names), key: keys })}</p>
-      : <p>{t("These mods are for the same character, so {key} changes all of them at once. Give one another key.", { key: keys })}</p>}
+      : <p>{card.mods.length > 1
+        ? t("These mods react to {key} at the same time, and waiting until they're on screen wouldn't end that. Only one of them can keep the key.", { key: keys })
+        : t("{name} listens to {key} all the time, and gachamod can't make it wait until it's on screen. It needs another key.", { name: card.mods[0]!.name, key: keys })}</p>}
+    {card.act === "free" && <p>{t("Free keys: {text}", { text: newKeys(card) })}</p>}
     <div className="fix-sides">
       {card.mods.map((m) => (
         <section key={m.modId} className="fix-side">
           <ModPicture game={game} mod={m.mod} name={m.name} adult={adult} className="fix-side-img" />
           <ModLink game={game} modId={m.modId} name={m.name} className="fix-side-n" />
           {keyRows(all.filter((k) => k.modId === m.modId)).map(line)}
-          {/* one press for all of them stands at the bottom */}
-          {card.act !== "gate" && (() => { const k = all.find((x) => x.modId === m.modId && x.fixable && !x.onScreen); return k && gate(k); })()}
         </section>
       ))}
     </div>

@@ -6,7 +6,7 @@ use gacha_core::imm::{self, ImmInfo};
 use gacha_core::merged::{self, SplitResult};
 use gacha_core::nrmm::{self, NrmmInfo};
 use gacha_core::mesh::{self, ModMesh};
-use gacha_core::keys::{self, DrawRef, IniOutline, KeyClash, KeyEdit, KeyTarget, ModKeys, NumpadMove, OnScreenAll, OnScreenMod};
+use gacha_core::keys::{self, DrawRef, IniOutline, KeyClash, KeyEdit, KeyMove, KeyTarget, ModKeys, NumpadMove, OnScreenAll, OnScreenMod};
 use gacha_core::backups::Backup;
 use gacha_core::fixers::{self, FixerFile, FixerRequest};
 use gacha_core::fixes::{self, FixAll, FixInfo, ModHealth};
@@ -337,6 +337,12 @@ pub async fn keys_list(st: State<'_, AppState>, game: String, id: String) -> Res
 pub async fn keys_rebind(st: State<'_, AppState>, game: String, id: String, target: KeyTarget, binding: String) -> Result<KeyEdit> {
     let db = st.db.clone();
     blocking(move || keys::rebind(&db.lock().unwrap(), &game, &id, &target, &binding)).await
+}
+
+#[tauri::command]
+pub async fn keys_rebind_many(st: State<'_, AppState>, game: String, id: String, moves: Vec<KeyMove>) -> Result<KeyEdit> {
+    let db = st.db.clone();
+    blocking(move || keys::rebind_many(&db.lock().unwrap(), &game, &id, &moves)).await
 }
 
 #[tauri::command]

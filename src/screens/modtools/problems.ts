@@ -18,7 +18,6 @@ import { t, tb, tn } from "../../lib/i18n";
 import { retoast, toast } from "../../ui/toast";
 import { showDownloads } from "../../lib/toastGo";
 import { openVersionPicker } from "../browse/cardQueue";
-import { findOnline } from "../browse/findPage";
 import { showCodeAsk } from "../library/codeAskOpen";
 import { setOn } from "../library/actions";
 import { leftIn, oneFixed, seeLeft } from "../fixes/left";
@@ -95,7 +94,7 @@ export function loadLint(game: GameId, fresh = false): Promise<void> {
     return joins(next, { cmd: "lint_scan" });
   }
   const job = modtools.lint(game)
-    .then((list) => { if (!queued.has(game)) set({ game, list, error: null }); })
+    .then((list) => { if (!queued.has(game)) set({ game, list: list.map((m) => ({ ...m, problems: m.problems.map((p) => (p.fix && leadsNowhere(game, p.fix, m) ? { ...p, fix: null } : p)) })), error: null }); })
     .catch((e) => {
       if (queued.has(game)) return;
       // a build without the command has nothing to check
@@ -126,12 +125,15 @@ export function fixedNow(game: GameId, made: Array<{ modId: string; fix: Problem
 
 // ── fixing ──
 
-/** Short button text for a fix ("Use RegularRaiden/x.buf", "Keep 1/Yelan.ini on"). `m` is the mod, for "page". */
-export function fixLabel(game: GameId, f: ProblemFix, m?: ModProblems): string {
+/** Its page would help, and the mod has none: looking for one by name is a guess, so it isn't offered as a fix. */
+export const leadsNowhere = (game: GameId, f: ProblemFix, m: ModProblems) => (f.kind === "page" || f.kind === "find") && !m.source && !libraryFrom(game, f.to);
+
+/** Short button text for a fix ("Use RegularRaiden/x.buf", "Keep 1/Yelan.ini on"). */
+export function fixLabel(game: GameId, f: ProblemFix): string {
   const from = f.kind === "find" ? libraryFrom(game, f.to) : null;
   if (from === "xxmi" || f.kind === "loader") return t("Update XXMI");
   if (from) return t("Get {name}", { name: f.to ?? "" });
-  if (f.kind === "page" || f.kind === "find") return m?.source ? t("View mod page") : t("Find on GameBanana");
+  if (f.kind === "page" || f.kind === "find") return t("View mod page");
   if (f.kind === "on") return t("Turn on {name}", { name: f.to ?? "" });
   if (f.kind === "orfix") return t("Try a fix: add ORFix call");
   if (f.kind === "declare") return t("Try a fix: add the variables");
@@ -148,15 +150,12 @@ export function fixLabel(game: GameId, f: ProblemFix, m?: ModProblems): string {
   return t("Use {file}", { file: to });
 }
 
-export function fixHint(game: GameId, f: ProblemFix, m?: ModProblems): string {
+export function fixHint(game: GameId, f: ProblemFix): string {
   const name = f.to ?? "", from = f.kind === "find" ? libraryFrom(game, name) : null;
   if (from === "xxmi") return t("{name} comes with XXMI. Opens XXMI Launcher, which updates itself when it starts", { name });
   if (from) return t("Opens {name}'s page. Download it there like any mod", { name });
-  if (f.kind === "find" && m?.source) return t("The mod's page usually says where to get {name}", { name });
-  if (f.kind === "page" || f.kind === "find") {
-    return m?.source ? t("Opens the mod's page on GameBanana. An add-on's page says which mod it goes into")
-      : t("This mod isn't linked to GameBanana. Search for it there by name");
-  }
+  if (f.kind === "find") return t("The mod's page usually says where to get {name}", { name });
+  if (f.kind === "page") return t("Opens the mod's page on GameBanana. An add-on's page says which mod it goes into");
   if (f.kind === "on") return t("Turns on {name}, which this mod needs. Undo turns it off again", { name });
   if (f.kind === "orfix") return t("Adds the missing ORFix call to each part that needs it, which should fix wrong outline and reflection colors. Not checked on a real mod yet. A backup is kept and Undo puts it back");
   if (f.kind === "declare") return t("Adds the missing variables to {ini}, so the loader reads the lines that use them. Not checked on a real mod yet. A backup is kept and Undo puts the old file back", { ini: f.ini ?? "" });
@@ -173,10 +172,10 @@ export function fixHint(game: GameId, f: ProblemFix, m?: ModProblems): string {
   return t("Changes {ini} to load {file}, which is in the mod. Undo puts the old line back", { file: (f.to ?? "").replace(/\\/g, "/"), ini: f.ini ?? "" });
 }
 
-export function fixIcon(game: GameId, f: ProblemFix, m?: ModProblems): IconName {
+export function fixIcon(game: GameId, f: ProblemFix): IconName {
   const from = f.kind === "find" ? libraryFrom(game, f.to) : null;
   if (from === "xxmi" || f.kind === "loader") return "external";
-  if (f.kind === "find" || f.kind === "page") return from || m?.source ? "browse" : "search";
+  if (f.kind === "find" || f.kind === "page") return "browse";
   return f.kind === "on" ? "power" : f.kind === "version" ? "layers" : f.kind === "key" ? "keyboard" : "wand";
 }
 
@@ -204,7 +203,7 @@ export async function applyFix(game: GameId, m: ModProblems, fix: ProblemFix): P
   const from = fix.kind === "find" ? libraryFrom(game, fix.to) : null;
   if (from === "xxmi" || fix.kind === "loader") return xxmi.open().then(() => true, (e) => { toast(errorText(e), true); return false; });
   if (from) { go({ view: "browse", modId: from.page }); return true; }
-  if (fix.kind === "page" || fix.kind === "find") { if (m.source) go({ view: "browse", modId: m.source.modId }); else findOnline(m); return true; }
+  if (fix.kind === "page" || fix.kind === "find") { if (m.source) go({ view: "browse", modId: m.source.modId }); return true; }
   if (fix.kind === "on") return turnOnLibrary(game, fix);
   if (fix.kind === "allow") { showCodeAsk(game); return true; }
   if (fix.kind === "mine" || fix.kind === "first") {
@@ -289,5 +288,3 @@ export async function downloadAgain(game: GameId, m: ModProblems, shown: Problem
     toast(t("Downloading the mod again"), false, showDownloads());
   } catch (e) { toast(errorText(e), true); }
 }
-
-export { findOnline };

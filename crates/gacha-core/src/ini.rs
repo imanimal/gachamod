@@ -2432,7 +2432,7 @@ pub fn inspect(db: &Db, game: &str, id: &str) -> Result<ModInspect> {
             if list.len() < 2 || list.len() >= COMMON_HASH { continue; }
             for &i in list {
                 let same_group = my_group.is_some() && live.get(&mods[i].id) == my_group;
-                if mods[i].id != m.id && !same_group && !ignored.contains(&pair_key(&m.id, &mods[i].id)) && !library::never_together(&m, &mods[i]) { shared.entry(i).or_default().push(h.clone()); }
+                if mods[i].id != m.id && !same_group && !ignored.contains(&pair_key(&m.id, &mods[i].id)) && !library::fit_together(&m, &mods[i]) { shared.entry(i).or_default().push(h.clone()); }
             }
         }
         let parts = if shared.is_empty() { HashMap::new() } else { parts_by_hash(&dir) };
@@ -2560,7 +2560,7 @@ pub fn conflicts(db: &Db, game: &str) -> Result<Vec<ConflictGroup>> {
         list.sort_unstable();
         list.dedup();
         if list.len() < 2 || list.len() >= COMMON_HASH { continue; }
-        if list.iter().enumerate().all(|(n, &a)| list[n + 1..].iter().all(|&b| library::never_together(&mods[a], &mods[b]))) { continue; }
+        if list.iter().enumerate().all(|(n, &a)| list[n + 1..].iter().all(|&b| library::fit_together(&mods[a], &mods[b]))) { continue; }
         groups.entry(list).or_default().push(h);
     }
     // a mod is the first of many groups: its folder is walked once, not once per group

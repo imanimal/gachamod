@@ -21,18 +21,21 @@
 //!   `⬢HESTIA/Personal Note.txt`. Hestia turns a mod off by moving its files into `<mod>/DISABLED_BY_HESTIA`.
 //! - EMMM: `info.json` (actual_name, author, version, tags, description, is_favorite, is_pinned, is_safe,
 //!   preset_name, metadata) and `preview_custom.<ext>`.
-//! - d3dxSkinManage-Plus: `.d3dxmeta/info.json` ({kind, name, info: {author, description, version, url,
-//!   age_rating, tags, custom_data: {gamebanana: {mod_id, page_url, submitter_name}}}, previews}) with the pictures
-//!   in `.d3dxmeta/previews/`.
+//! - d3dxSkinManage-Plus: `.d3dxmod` ({kind: "d3dxSkinManage-Plus.deployment", mod_id}) in a mod it unpacked in Mods, whose
+//!   details are in its database (migrate/stores.rs). A mod it exported has `.d3dxmeta/info.json` ({kind, name, info: {author,
+//!   description, version, url, age_rating, tags, custom_data: {gamebanana: {mod_id, page_url, submitter_name}}}, previews:
+//!   ["previews/<file>"]}) with the pictures beside it.
 //! - Fairy's Secret Folder: `.zmm-meta.json` (gb_mod_id, source_url, author, notes, tags) and, in the
 //!   `<Character> - <Skin>` folder above, `category.json` (character_id like "jane_doe").
 //! - No Reload Mod Manager: `modname` (a text file with the name), `modlink` (the mod's page), `icon.png`, `fav`, and
 //!   the group folder's `groupname`. Its layout and on/off state are nrmm.rs.
 //! - Aurora Launcher: `.aurora-source.json` (mod_id on GameBanana, name, author) for a mod from there, `icon.png`, and a
 //!   `mod.json` of the mod's author.
-//! - WZMM: `modmeta.json` (character, author, previewUrl). GIMM: `GIMM.json(c)` (character, name, author, version).
+//! - WZMM: `modmeta.json` (character, "Other" for nobody's; author, sourceUrl, description, nsfw, previewUrl). Its name can be
+//!   an old one: a rename only changes WZMM's own list. GIMM: `GIMM.json(c)` (character, name, author, version).
+//! - EFMI Mod Manager: `.efmi_mod_manager/source.json` (provider, submission_id, source_url, file_version) and `cover.<ext>` there.
 //!
-//! IMM is imm.rs. uyujkk's Integrated Mod Manager and HoyoModManagerGo keep their details in their own databases,
+//! IMM is imm.rs. uyujkk's Integrated Mod Manager and HoyoModManagerGo keep their details in files of their own,
 //! nothing per mod. Most managers above turn a mod off with a DISABLED prefix (any case and separator), which
 //! library reads; inis renamed to "DISABLED_x.ini" or "x.ini.disabled" are read there too. WZMM moves off mods out
 //! of Mods to `<ZZMI>/dismods` and Peaky keeps them in its own library (only on mods are linked into Mods).
@@ -141,7 +144,7 @@ pub(crate) fn peaky_character(name: &str) -> String {
 /// "No description provided.", ZZZ Mod Manager's sample text, WuWa's "*Uncategorized".
 fn is_placeholder(s: &str) -> bool {
     let l = s.trim().trim_end_matches('.').to_lowercase();
-    matches!(l.as_str(), "0000-00-00" | "unknown" | "none" | "null" | "n/a" | "no description" | "no url" | "no description provided"
+    matches!(l.as_str(), "0000-00-00" | "unknown" | "none" | "null" | "n/a" | "no description" | "no url" | "no description provided" | "https://" | "http://"
         | "this is a description of my mod" | "*uncategorized" | "uncategorized")
 }
 
@@ -211,10 +214,10 @@ pub fn is_cover_name(name: &str) -> bool {
 /// A file or folder a manager (or gachamod) adds to a mod's folder: not the mod's own.
 pub(crate) fn is_managers_file(name: &str, dir: bool) -> bool {
     let l = name.to_lowercase();
-    if dir { return matches!(l.as_str(), "\u{2b22}hestia" | ".d3dxmeta" | "disabled_imm_ini_backup" | ".git"); }
+    if dir { return matches!(l.as_str(), "\u{2b22}hestia" | ".d3dxmeta" | ".efmi_mod_manager" | "disabled_imm_ini_backup" | ".git"); }
     l == crate::model::SIDECAR_FILE || l.starts_with(".gachamod") || l.starts_with(".jasm_") || l.ends_with("_managed_backup")
         || matches!(l.as_str(), "ssi.txt" | "skinselectimpact.txt" | "mod.json" | "modinfo.json" | "info.json" | ".zmm-meta.json" | "modmeta.json"
-            | ".aurora-source.json" | "gimm.json" | "gimm.jsonc" | "modname" | "modlink" | "icon.png" | "fav" | ".d3dxmod" | "desktop.ini" | "thumbs.db")
+            | ".aurora-source.json" | "gimm.json" | "gimm.jsonc" | "modname" | "modlink" | "icon.png" | "fav" | ".d3dxmod" | "description.txt" | "desktop.ini" | "thumbs.db")
 }
 
 fn find_file(names: &[String], want: &str) -> Option<String> { names.iter().find(|n| n.eq_ignore_ascii_case(want)).cloned() }
@@ -326,9 +329,19 @@ pub(crate) fn own(dir: &Path, names: &[String]) -> Foreign {
     }
     if let Some(v) = find_file(names, "modmeta.json").and_then(|n| read_json(&dir.join(n))) {
         f.managers.push("WZMM");
-        set(&mut f.character, field(&v, &["character"]));
+        set(&mut f.character, field(&v, &["character"]).filter(|c| c != "Other"));
         set(&mut f.author, field(&v, &["author"]));
+        set(&mut f.url, field(&v, &["sourceUrl"]));
+        set(&mut f.notes, field(&v, &["description"]));
+        f.nsfw |= flag(&v, &["nsfw"]);
         set(&mut f.preview, field(&v, &["previewUrl"]).filter(|p| p.starts_with("https://")));
+    }
+    if let Some(v) = read_json(&dir.join(".efmi_mod_manager").join("source.json")) {
+        f.managers.push("EFMI Mod Manager");
+        set(&mut f.url, field(&v, &["source_url"]));
+        if field(&v, &["provider"]).as_deref() == Some("gamebanana") { set(&mut f.gb_mod_id, field(&v, &["submission_id"]).and_then(|s| s.parse().ok()).filter(|&n: &u64| n > 0)); }
+        set(&mut f.version, field(&v, &["file_version"]));
+        set(&mut f.preview, ["png", "jpg", "jpeg", "webp", "gif"].iter().find_map(|x| picture_rel(dir, &format!(".efmi_mod_manager/cover.{x}"))));
     }
     if let Some(v) = find_file(names, ".aurora-source.json").and_then(|n| read_json(&dir.join(n))) {
         f.managers.push("Aurora Launcher");
@@ -446,6 +459,8 @@ fn hestia(dir: &Path, f: &mut Foreign) {
 /// d3dxSkinManage-Plus: `.d3dxmeta/info.json` in the mod's container, which is the mod's folder (`itself`) or the one
 /// above it.
 fn d3dx(root: &Path, itself: bool, f: &mut Foreign) {
+    // one it unpacked in Mods says only that it is one mod
+    if itself && read_json(&root.join(".d3dxmod")).and_then(|v| field(&v, &["kind"])).as_deref() == Some("d3dxSkinManage-Plus.deployment") { f.managers.push("d3dxSkinManage-Plus"); return; }
     let Some(v) = read_json(&root.join(".d3dxmeta").join("info.json")) else { return };
     if !field(&v, &["kind"]).is_some_and(|k| k.starts_with("d3dxSkinManage")) { return; }
     f.managers.push("d3dxSkinManage-Plus");
@@ -462,7 +477,7 @@ fn d3dx(root: &Path, itself: bool, f: &mut Foreign) {
     f.nsfw |= field(info, &["age_rating"]).is_some_and(|r| r.eq_ignore_ascii_case("R") || r.eq_ignore_ascii_case("X"));
     if itself {
         let first = v.get("previews").and_then(Value::as_array).and_then(|a| a.iter().find_map(|x| x.as_str()));
-        set(&mut f.preview, first.and_then(|p| picture_rel(root, &format!(".d3dxmeta/previews/{p}"))));
+        set(&mut f.preview, first.and_then(|p| picture_rel(root, &format!(".d3dxmeta/{p}"))));
     }
 }
 
@@ -936,7 +951,7 @@ mod tests {
 
         let dx = root.join("container");
         fs::create_dir_all(dx.join(".d3dxmeta/previews")).unwrap();
-        fs::write(dx.join(".d3dxmeta/info.json"), r#"{"schema":2,"kind":"d3dxSkinManage-Plus.mod-share","name":"Ellen Swimsuit","info":{"author":"Sun","description":"Swimsuit","version":"1.3","url":"","age_rating":"R","tags":["swimsuit"],"custom_data":{"gamebanana":{"mod_id":512000,"page_url":"https://gamebanana.com/mods/512000","submitter_name":"Sun"}}},"previews":["main.png"]}"#).unwrap();
+        fs::write(dx.join(".d3dxmeta/info.json"), r#"{"schema":2,"kind":"d3dxSkinManage-Plus.mod-share","name":"Ellen Swimsuit","info":{"author":"Sun","description":"Swimsuit","version":"1.3","url":"","age_rating":"R","tags":["swimsuit"],"custom_data":{"gamebanana":{"mod_id":512000,"page_url":"https://gamebanana.com/mods/512000","submitter_name":"Sun"}}},"previews":["previews/main.png"]}"#).unwrap();
         fs::write(dx.join(".d3dxmeta/previews/main.png"), "x").unwrap();
         let f = read(&dx).unwrap();
         assert_eq!(f.managers, vec!["d3dxSkinManage-Plus"]);

@@ -47,9 +47,10 @@ export const firstPicked = asked?.get("picked")?.split(",").filter(Boolean) ?? [
 export const placedScene = !!asked?.has("placed");
 
 /** `?offline` in the address: the connection goes while the first downloads run, and Retry brings it back. `?left`: downloads from the
- *  last time go on. */
+ *  last time go on. `?rows`: a download in every state, none of which moves. */
 export const offlineScene = !!asked?.has("offline");
 export const leftScene = !!asked?.has("left");
+export const rowsScene = !!asked?.has("rows");
 
 const KEY = "gm.demo.scenario";
 const DEFAULTS: Scenario = { imm: true, nrmm: true, others: true, running: false, blockedSplit: false, newChecks: true, hi3: false, sp: false, nte: false, code: false };

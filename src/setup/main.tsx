@@ -24,8 +24,11 @@ import "./setup.css";
 import { installClickWait } from "../lib/clickWait";
 import { installTips } from "../lib/keys";
 import { Setup } from "./Setup";
+import { applyLook, type Look } from "./look";
 import { lang } from "../lib/i18n";
 
+// in its look from the first picture on: asking for the rest takes a moment, and that showed the Default theme's dark one
+applyLook((globalThis as { __GM_SETUP__?: { look?: Look } }).__GM_SETUP__?.look ?? { theme: "default" });
 installClickWait();
 installTips();
 document.documentElement.lang = lang;

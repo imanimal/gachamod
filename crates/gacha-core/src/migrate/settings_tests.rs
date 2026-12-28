@@ -353,10 +353,13 @@ fn the_managers_of_xxmi_games() {
     // Mod 管家: a picture of the player's own for a mod in Mods
     let pc = Pc::new("set-butler", "zzz");
     mod_at(&pc.env.mods.join("Ellen/Maid"));
-    fs::write(pc.root.join("cover.png"), b"a picture").unwrap();
+    fs::write(pc.env.mods.join("Ellen/Maid/texture.dds"), b"dds").unwrap();
+    fs::create_dir_all(pc.env.mods.join("Ellen/Maid/Textures")).unwrap();
+    // a name gachamod takes for a texture, so it doesn't show it by itself
+    fs::write(pc.env.mods.join("Ellen/Maid/Textures/BodyDiffuse.png"), b"a picture").unwrap();
     json(&pc.root.join("Home/.mod-manager/config.json"), j!({
         "schema": 2, "theme": "light", "lang": "zh", "active_game": "zzmi",
-        "games": { "zzmi": { "mods_dir": pc.env.mods, "thumb_overrides": { "Ellen/Maid": pc.root.join("cover.png"), "Ellen/Gone": "\\\\host\\share\\x.png" }, "pinned_chars": ["Ellen"], "pinned_mods": ["Ellen/Maid"] } }
+        "games": { "zzmi": { "mods_dir": pc.env.mods, "thumb_overrides": { "Ellen/Maid": "Ellen/Maid/Textures/BodyDiffuse.png", "Ellen/Gone": "\\\\host\\share\\x.png", "Ellen/Out": "../../cover.png" }, "pinned_chars": ["Ellen"], "pinned_mods": ["Ellen/Maid"] } }
     }));
     let shown = pc.look("butler");
     assert_eq!((whats(&shown.settings), shown.left), (Vec::new(), vec!["pinned".to_string()]));
@@ -364,7 +367,7 @@ fn the_managers_of_xxmi_games() {
     let own = pc.env.mods.join("Ellen/Maid/preview.png");
     assert_eq!(fs::read(&own).unwrap(), b"a picture");
     pc.undo(&r);
-    assert!(!own.exists() && pc.root.join("cover.png").is_file());
+    assert!(!own.exists() && pc.env.mods.join("Ellen/Maid/Textures/BodyDiffuse.png").is_file());
 }
 
 #[test]
@@ -398,7 +401,7 @@ fn nahida_and_hestia() {
     json(&pc.env.mods.join("Perlica/Dress/\u{2B22}HESTIA/metadata.json"), j!({ "metadata": { "user": { "title": "Dress" } } }));
     let shown = pc.look("hestia");
     assert_eq!(whats(&shown.settings), [("language", "ru"), ("zoom", "1.1"), ("newOff", "0")]);
-    assert_eq!(shown.left, ["profileCopies"]);
+    assert!(shown.left.is_empty());
 }
 
 /// Files nobody would write, in every place a setting is read from: nothing comes, nothing breaks.

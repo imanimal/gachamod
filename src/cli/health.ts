@@ -1,5 +1,5 @@
 // The command line's problems and fixes: what Mods, Problems shows, and what its buttons do. Owner: MODTOOLS area.
-import { fixes, modKeys, modtools, type FixVotes, type GameState, type ModHealthRow, type Problem } from "../lib/api";
+import { fixes, modKeys, modtools, type FixVotes, type GameState, type KeyClash, type ModHealthRow, type Problem } from "../lib/api";
 import { failedNow, failedPref, isFailed, updateKey } from "../lib/failedFixes";
 import { fixMods } from "../lib/fixes";
 import { holdsNow, holdsPref } from "../lib/holds";
@@ -44,6 +44,9 @@ function rows({ game, lint, broken }: Found) {
   return [...by.values()].sort((a, b) => Number(b.on) - Number(a.on) || a.name.localeCompare(b.name));
 }
 
+/** The free keys found for the mods of a clash that have to move. */
+const free = (x: KeyClash) => x.keys.flatMap((k) => (k.moves && k.toLabel ? [{ mod: k.modId, name: k.name, from: k.label, to: k.toLabel }] : []));
+
 export async function problems(c: Ctx): Promise<Answer> {
   const g = await readyGame(c);
   c.note("Looking through the mods");
@@ -57,10 +60,10 @@ export async function problems(c: Ctx): Promise<Answer> {
       both.length > 0 && "Mods that change the same parts, so only one of them shows right:",
       ...both.map((x) => `  ${x.mods.map((m) => m.name).join(" and ")}`),
       clashes.length > 0 && "Keys more than one mod listens to:",
-      ...clashes.map((x) => `  ${x.label}: ${[...new Set(x.keys.map((k) => k.name))].join(", ")}`),
+      ...clashes.map((x) => `  ${x.label}: ${[...new Set(x.keys.map((k) => k.name))].join(", ")}${x.fix === "check" ? " (working only while on screen ends it)" : ` (needs another key${free(x).map((f) => `, ${f.to} is free for ${f.name}`).join("")})`}`),
       list.some((r) => r.problems.some((p) => p.fix !== "no")) && "gachamod-cli fix <mod>, or fix --all",
     ) : `No problems in ${g.name}`,
-    data: { game: g.id, mods: list, conflicts: both.map((x) => ({ character: x.character, mods: x.mods.map((m) => ({ id: m.modId, name: m.name })) })), keyClashes: clashes.map((x) => ({ key: x.label, mods: [...new Set(x.keys.map((k) => k.name))] })) },
+    data: { game: g.id, mods: list, conflicts: both.map((x) => ({ character: x.character, mods: x.mods.map((m) => ({ id: m.modId, name: m.name })) })), keyClashes: clashes.map((x) => ({ key: x.label, endsWith: x.fix === "check" ? "only while on screen" : "another key", free: free(x), mods: [...new Set(x.keys.map((k) => k.name))] })) },
   };
 }
 

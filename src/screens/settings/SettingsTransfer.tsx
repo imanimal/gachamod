@@ -216,6 +216,7 @@ export function UpdateRow() {
       {r && (
         <div className="set-row">
           <span><b>{back ? t("gachamod is going back to {version}", { version: r.version })
+            : r.version === state?.current ? (ready ? t("An update for gachamod is ready") : t("An update for gachamod is out"))
             : ready ? t("gachamod {version} is ready", { version: r.version })
             : r.kind === "fix" ? t("gachamod {version} is out with fixes", { version: r.version })
             : t("gachamod {version} is out", { version: r.version })}</b>

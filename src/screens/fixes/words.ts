@@ -8,7 +8,7 @@ import type { IconName } from "../../ui/Icon";
 import { versionLine } from "../browse/versions";
 import { ELSEWHERE } from "../modtools/fixKinds";
 import { fixHint, fixIcon, fixLabel } from "../modtools/problems";
-import { countOf, mainOf, sharedNames, type Act, type Card, type ModCard } from "./cards";
+import { countOf, mainOf, sharedNames, type Act, type Card, type KeysCard, type ModCard } from "./cards";
 import type { NoUndo, Outcome } from "./made";
 
 /** The check of a game update, as its card has it or as a mod's details do. */
@@ -60,7 +60,7 @@ function wrongLine(c: Card): string {
     const n = c.clashes.length, all = c.clashes.flatMap((x) => x.keys), keys = oxford(c.clashes.map((x) => x.label), 4);
     // several keys: the mods they reach, else each toggle by its name
     const list = oxford([...new Set(all.map((k) => (n > 1 ? k.name : t("{toggle} in {mod}", { toggle: k.what, mod: k.name }))))], 4);
-    return all.some((k) => !k.onScreen) ? tn(n, "{keys} also works while somebody else is on screen: {list}", "{keys} also work while somebody else is on screen: {list}", { keys, list })
+    return c.clashes[0]?.fix === "check" || c.mods.length < 2 ? tn(n, "{keys} also works while somebody else is on screen: {list}", "{keys} also work while somebody else is on screen: {list}", { keys, list })
       : tn(n, "{keys} changes all of these at once: {list}", "{keys} change all of these at once: {list}", { keys, list });
   }
   const p = mainOf(c);
@@ -81,6 +81,12 @@ export function moreLine(c: ModCard): string | null {
   return n > 0 ? tn(n, "{n} more problem", "{n} more problems") : null;
 }
 
+/** The free keys the button gives, by mod: "Dress: Ctrl+F8 instead of J". */
+export const newKeys = (c: KeysCard): string => stops(c.mods.flatMap((m) => {
+  const mine = c.clashes.flatMap((x) => x.keys).filter((k) => k.modId === m.modId && k.moves && k.toLabel);
+  return mine.length ? [t("{mod}: {keys}", { mod: m.name, keys: oxford([...new Set(mine.map((k) => t("{new} instead of {old}", { new: k.toLabel!, old: k.label })))], 6) })] : [];
+}));
+
 /** The way elsewhere of a "go" card. */
 export const goOf = (c: Card): Problem | undefined => (c.type === "mod" ? c.lint?.problems.find((p) => p.fix && ELSEWHERE.has(p.fix.kind)) : undefined);
 
@@ -96,13 +102,15 @@ export function actWords(game: GameId, c: Card): { label: string; icon: IconName
       : mainOf(c as ModCard)?.fix?.kind === "key" ? { label: t("Change a key"), icon: "keyboard", title: t("Opens the details, to press the new key") }
       : c.type === "conflict" ? { label: t("Choose one"), icon: "check", title: t("Shows the mods side by side, to keep one of them on") }
       : { label: t("Choose a version"), icon: "layers", title: t("Shows what there is, to pick the one that stays on") },
-    go: () => { const f = go!.fix!, m = (c as ModCard).lint!; return { label: fixLabel(game, f, m), icon: fixIcon(game, f, m), title: fixHint(game, f, m) }; },
+    go: () => { const f = go!.fix!; return { label: fixLabel(game, f), icon: fixIcon(game, f), title: fixHint(game, f) }; },
     download: () => ({ label: t("Download again"), icon: "install", title: t("Download this mod from GameBanana again, which can bring back a missing file. The mod's settings stay") }),
-    search: () => ({ label: t("Find on GameBanana"), icon: "search", title: t("This mod isn't linked to GameBanana. Search for it there by name") }),
-    wait: () => (c.on ? { label: t("Turn off and wait"), icon: "bell-off", title: t("Turns the mod off and hides it here until the author updates it. Undo turns it back on") }
+    // nobody hears of an update to a mod without a page
+    wait: () => (c.type === "mod" && !(c.mod?.source ?? c.lint?.source) ? (c.on ? { label: t("Turn off"), icon: "bell-off", title: t("Turns the mod off and hides it here. Undo turns it back on") }
+      : { label: t("Hide"), icon: "bell-off", title: t("Hides the mod here. Show again is under Ignored") }) : c.on ? { label: t("Turn off and wait"), icon: "bell-off", title: t("Turns the mod off and hides it here until the author updates it. Undo turns it back on") }
       : { label: t("Wait for an update"), icon: "bell-off", title: t("Hides the mod here until the author updates it") }),
     again: () => ({ label: t("Try again"), icon: "wand", title: plus(t("This fix didn't help before. Undo puts the files back")) }),
     gate: () => ({ label: t("Only while on screen"), icon: "eye", title: t("The keys then work only while the mod's own character is on screen. Undo puts the files back") }),
+    free: () => ({ label: t("Use a free key"), icon: "keyboard", title: t("{text}. Undo puts the files back", { text: newKeys(c as KeysCard) }) }),
     open: () => ({ label: t("Details"), icon: "info", title: t("What's wrong and what you can do") }),
   };
   return act[c.act]();

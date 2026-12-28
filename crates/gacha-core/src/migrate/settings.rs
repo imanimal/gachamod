@@ -268,7 +268,7 @@ fn take_out(cur: &mut Value, added: &Value) {
 
 /// A path on one of this PC's drives. Anything else isn't even looked at: asking Windows about a folder on another
 /// computer signs in to it.
-fn here(p: &str) -> Option<PathBuf> {
+pub(super) fn here(p: &str) -> Option<PathBuf> {
     let p = p.trim();
     let b = p.as_bytes();
     let own = (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/')) || (cfg!(not(windows)) && p.starts_with('/') && !p.starts_with("//"));
@@ -324,7 +324,7 @@ fn language(s: &mut Source, v: Option<String>) {
 }
 
 /// Dark comes along, light doesn't: here Windows' setting decides, and nobody gets a light window from another program's.
-fn scheme(s: &mut Source, v: Option<String>, start: &str) {
+pub(super) fn scheme(s: &mut Source, v: Option<String>, start: &str) {
     let v = v.unwrap_or_default().trim().to_lowercase();
     if v != start && v == "dark" { s.takes.push(Take::Window("scheme", "gm.schemeMode", v)); }
 }
@@ -412,12 +412,12 @@ pub(super) fn moddeck(s: &mut Source, dir: &Path, settings: &Value, gid: &str) {
         .map(|(folder, c)| text(c, &["canonicalEnName", "displayName"]).unwrap_or_else(|| library::display_folder(folder).to_string())).collect());
 }
 
-/// Mod 管家: `config.json`: `theme` ("dark" to start with), and per game `thumb_overrides` {<mod's path from Mods>: a
-/// picture's path} and `pinned_chars`. Its `lang` starts as Chinese for everybody.
-pub(super) fn butler(s: &mut Source, all: &Value, game: &Value) {
+/// Mod 管家: `config.json`: `theme` ("dark" to start with), and per game `thumb_overrides` {<mod's id or path>: its picture's
+/// path, both from Mods as they were then} and `pinned_chars`. Its `lang` starts as Chinese for everybody.
+pub(super) fn butler(s: &mut Source, all: &Value, game: &Value, mods: &Path) {
     scheme(s, text(all, &["theme"]), "dark");
     for (id, p) in get(game, "thumb_overrides").and_then(Value::as_object).into_iter().flatten().take(5000) {
-        if let Some(p) = p.as_str().and_then(here) { s.pictures.push((vec![Ref::Rel(id.clone())], p)); }
+        if let Some(p) = p.as_str().and_then(|p| stores::called_now(mods, p)).filter(|p| p.is_file()) { s.pictures.push((readers::butler_refs(id), p)); }
     }
     if filled_in(get(game, "pinned_chars")) { s.left.push("pinned"); }
 }
@@ -437,23 +437,14 @@ pub(super) fn fairy(s: &mut Source, keys: &Value) {
     zoom(s, number(get(keys, "uiScale")).map(|v| v / 100.0));
 }
 
-/// Hestia: `%APPDATA%\Hestia\hestia.toml`, its settings before the first table: `language` ("ChineseSimplified"),
-/// `interface_zoom`, `mod_install_state` ("Disabled": a new mod comes in off). Its profiles are copies of the whole Mods
-/// folder. Only for a game with mods Hestia knows: it keeps a folder in each.
-pub(super) fn hestia(env: &Env) -> Vec<Source> {
-    let Some(file) = env.roaming.as_ref().map(|r| r.join("Hestia").join("hestia.toml")) else { return Vec::new() };
-    if !fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= MAX_JSON) { return Vec::new(); }
-    let inside = library::mod_dirs(&env.mods).into_iter().filter(|(d, _)| d.join("\u{2B22}HESTIA").is_dir() || d.parent().is_some_and(|p| p.join("\u{2B22}HESTIA").is_dir())).count() as u32;
-    let Some(toml) = fs::read(&file).ok().map(|b| crate::ini::decode(&b)).filter(|_| inside > 0) else { return Vec::new() };
+/// Hestia: `hestia.toml`, its settings before the first table: `language` ("ChineseSimplified"), `interface_zoom`,
+/// `mod_install_state` ("Disabled": a new mod comes in off).
+pub(super) fn hestia(s: &mut Source, toml: &str) {
     let top = |k: &str| toml.lines().map(str::trim).take_while(|l| !l.starts_with('[')).filter_map(|l| l.split_once('='))
         .find(|(n, _)| n.trim() == k).map(|(_, v)| v.trim().trim_matches('"').to_string());
-    let mut s = Source::new("hestia", "Hestia", &["hestia.exe", "Hestia.exe"], &file);
-    s.inside = inside;
-    language(&mut s, top("language"));
-    zoom(&mut s, top("interface_zoom").and_then(|z| z.parse().ok()));
-    if top("mod_install_state").as_deref() == Some("Disabled") { new_off(&mut s); }
-    if toml.contains("[[profiles_by_game.") { s.left.push("profileCopies"); }
-    vec![s]
+    language(s, top("language"));
+    zoom(s, top("interface_zoom").and_then(|z| z.parse().ok()));
+    if top("mod_install_state").as_deref() == Some("Disabled") { new_off(s); }
 }
 
 fn new_off(s: &mut Source) { s.takes.push(Take::Key("newOff", "mods.enableNew".into(), "0".into())); }

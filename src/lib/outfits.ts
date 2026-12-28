@@ -117,13 +117,16 @@ export function words(s: string): string[] {
 const SEPARATORS = new Set(["over", "on", "as", "to", "for", "into", "replace", "replaces", "replacing"]);
 const USUAL = new Set(["default", "base", "original", "vanilla"]);
 
+/** A name without what it adds with "+" or "&": "Yixuan (+Trails of Ink)" has that outfit too, beside the usual one. */
+const withoutExtras = (s: string) => s.replace(/[+&][^()[\]|]*/g, " ");
+
 /** The outfit some names point at, if exactly one: an outfit's name or other name as whole words, only what comes
  *  after "over", "on", "for" ... counting, and nothing when a name says "default" or "base". */
 export function outfitFromNames(outfits: Outfit[], hints: string[]): Outfit | null {
   const phrases = outfits.flatMap((o, i) => [o.name, ...(o.aka ?? [])].map((p) => ({ i, w: words(p), n: norm(p.replace(/['’]/g, "")) })))
     .filter((p) => p.w.length > 0);
   const found = new Set<number>();
-  for (const hint of hints) {
+  for (const hint of hints.map(withoutExtras)) {
     const toks = words(hint);
     if (!toks.length) continue;
     if (toks.some((t) => USUAL.has(t))) return null;

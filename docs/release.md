@@ -53,13 +53,16 @@ comments for every flag. The first public release with the GameBanana pages, don
 npm run release -- 1.0.0 --notes "..."
 ```
 
-- The version is yours to pick (now `1.0.0-alpha.4`, which is out). It sets the version in `src-tauri/tauri.conf.json`,
+- The version is yours to pick, and only a name: copies go by the build number in `crates/gacha-core/build.txt`, which the script
+  counts up and nobody sees. The same version again: `--replace` puts the new build in place of the one that is out, page, files
+  and tag. Copies from before 2026-12-27 (1.0.0, 1.1.0) know no builds and only take a release with another version.
+  It sets the version in `src-tauri/tauri.conf.json`,
   `package.json`, `package-lock.json` and `Cargo.toml` and commits "Release <version>".
 - Without `--notes`, the notes are the commit titles since the last tag. Write them yourself for the first public
   one. The script refuses notes with template wording (`node scripts/wording.mjs notes.txt` checks a file first).
 - It builds setup and the installer (slow on this PC), signs the update with the key, writes `latest.json`, pushes,
   and makes the GitHub release `v<version>` marked Latest with `gachamod-setup.exe` (the download),
-  `gachamod_<version>_update.exe` with its `.sig` (what installed copies download) and `latest.json`.
+  `gachamod_update_<build>.exe` with its `.sig` (what installed copies download) and `latest.json`.
 - Installed copies see it at their next check (at start and every 6 hours) and install it when they close. After a new
   signing key they can't, and the notes ask for a download by hand by themselves.
 - Then `git push origin HEAD:main`. `main` is behind and fast-forwards, once votes.yml's daily commit is in: `git fetch origin main`,

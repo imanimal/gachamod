@@ -101,8 +101,8 @@ pub fn due(db: &Db, now: bool) -> Result<Option<Ask>> {
     let games: BTreeMap<String, String> = crate::games::GAMES.iter().filter_map(|g| Some((g.id.to_string(), crate::games::stamp(db, g)?))).collect();
     let since = crate::db::now() - state.at;
     let updated = games.iter().any(|(id, s)| state.games.get(id) != Some(s));
-    if !now && !updated && (0..EVERY).contains(&since) && state.app == crate::APP_VERSION { return Ok(None); }
-    if state.app != crate::APP_VERSION { state.tags.clear(); state.app = crate::APP_VERSION.into(); }
+    if !now && !updated && (0..EVERY).contains(&since) && state.app == crate::build_id() { return Ok(None); }
+    if state.app != crate::build_id() { state.tags.clear(); state.app = crate::build_id(); }
     state.games = games;
     Ok(Some(Ask { state }))
 }

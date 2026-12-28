@@ -70,6 +70,9 @@ pub struct AltFile {
     pub md5: Option<String>,
     /// When the file was added on GameBanana (unix seconds).
     pub added: Option<i64>,
+    /// What it is called once it is in, for one that goes over the mod and can also stand beside it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -114,6 +117,12 @@ pub struct QueueItem {
     /// Nothing in it was a mod for the game's loader, so nothing went in Mods: what it is (install.rs, `elsewhere`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub elsewhere: Option<String>,
+    /// No new mod went in: its files went into one that is here, or are in Mods already. What was said about that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// The mod in `mod_ids` has the same files, so nothing went in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub here: bool,
     /// What gachamod can do with those files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<crate::install::NextStep>,
@@ -151,8 +160,8 @@ impl QueueItem {
     pub fn pages(&self) -> impl Iterator<Item = u64> + '_ { std::iter::once(self.req.gb_mod_id).chain(self.req.meta.needs.iter().map(|n| n.id)).filter(|p| *p > 0) }
     /// It waits and has to be downloaded first.
     pub fn to_download(&self) -> bool { self.state == ItemState::Waiting && self.staging.is_none() && !self.ready_to_install() }
-    /// The request for the first file that goes over this one, once this one is in.
-    pub fn follow_up(&self) -> Option<QueueRequest> {
+    /// The request for the first file that goes over this one, once this one is in as `placed`.
+    pub fn follow_up(&self, placed: &[String]) -> Option<QueueRequest> {
         let (f, rest) = self.req.then.split_first()?;
         let mut req = QueueRequest {
             file_id: f.file_id, url: f.url.clone(), file_name: f.file_name.clone(), size: f.size, md5: f.md5.clone(),
@@ -160,6 +169,8 @@ impl QueueItem {
         };
         req.meta.replaces = None;
         req.meta.setups.clear();
+        if f.name.is_some() { req.meta.name = f.name.clone(); }
+        req.meta.goes_with = match placed { [one] => Some(one.clone()), _ => None };
         if let Some(s) = req.meta.source.as_mut() {
             s.file_id = Some(f.file_id);
             s.file_name = Some(f.file_name.clone());
@@ -180,7 +191,7 @@ impl QueueItem {
         let name = std::mem::take(&mut self.req.file_name);
         if later {
             let added = self.req.meta.source.as_ref().and_then(|s| s.remote_updated);
-            self.req.then.insert(0, AltFile { file_id: self.req.file_id, url: std::mem::take(&mut self.req.url), file_name: name, size: self.req.size, md5: self.req.md5.take(), added });
+            self.req.then.insert(0, AltFile { file_id: self.req.file_id, url: std::mem::take(&mut self.req.url), file_name: name, size: self.req.size, md5: self.req.md5.take(), added, name: None });
         } else { self.skipped.push(name); }
         self.req.file_id = next.file_id;
         self.req.url = next.url;
@@ -211,6 +222,8 @@ impl QueueItem {
         self.state = ItemState::Waiting;
         self.finished_at = None;
         self.elsewhere = None;
+        self.note = None;
+        self.here = false;
         self.next = None;
         self.paused = None;
     }
@@ -355,7 +368,7 @@ impl Queue {
         if self.next_id == 0 { self.next_id = 1; }
         let item = QueueItem {
             id: self.next_id, req, state: ItemState::Waiting, added_at: crate::db::now(), finished_at: None,
-            archive: None, staging: None, choose: Vec::new(), progress: None, elsewhere: None, next: None, skipped: Vec::new(),
+            archive: None, staging: None, choose: Vec::new(), progress: None, elsewhere: None, note: None, here: false, next: None, skipped: Vec::new(),
             offline: None, paused: None, vanished: false,
         };
         self.next_id += 1;
@@ -515,13 +528,18 @@ mod tests {
         r.alternates = vec![AltFile { file_id: 8, url: "u8".into(), file_name: "muscles.zip".into(), added: Some(500), ..Default::default() }];
         let id = q.add(r).id;
         let i = q.get_mut(id).unwrap();
-        assert!(i.follow_up().is_none());
+        assert!(i.follow_up(&[]).is_none());
         assert!(i.try_next_file(true));
         assert!(i.skipped.is_empty(), "it isn't passed over, it comes later");
         assert_eq!((i.req.file_id, i.req.meta.source.as_ref().and_then(|s| s.remote_updated)), (8, Some(500)));
-        let next = i.follow_up().unwrap();
+        let next = i.follow_up(&["m".into()]).unwrap();
         assert_eq!((next.file_id, next.file_name.as_str(), next.alternates.len(), next.then.len()), (9, "patch_1-1_ini_files.zip", 0, 0));
+        assert_eq!((next.meta.goes_with.as_deref(), next.meta.name.as_deref()), (Some("m"), i.req.meta.name.as_deref()));
         assert_eq!(next.meta.source.unwrap().remote_updated, Some(900));
+        // beside several it stands alone, and a name it brings is its own
+        i.req.then[0].name = Some("Coat (fix)".into());
+        let next = i.follow_up(&["a".into(), "b".into()]).unwrap();
+        assert_eq!((next.meta.goes_with, next.meta.name.as_deref()), (None, Some("Coat (fix)")));
     }
 
     #[test]
@@ -529,7 +547,7 @@ mod tests {
         let mut r = req(1);
         r.file_name = "xingqiu_blend.7z".into();
         r.meta.source = Some(crate::model::ModSource { site: "gamebanana".into(), mod_id: 5, file_id: Some(1), file_name: Some("xingqiu_blend.7z".into()), ..Default::default() });
-        r.alternates = vec![AltFile { file_id: 2, url: "https://gamebanana.com/dl/2".into(), file_name: "outfit_v111.7z".into(), size: 20, md5: Some("def".into()), added: Some(99) }];
+        r.alternates = vec![AltFile { file_id: 2, url: "https://gamebanana.com/dl/2".into(), file_name: "outfit_v111.7z".into(), size: 20, md5: Some("def".into()), added: Some(99), name: None }];
         let mut q = Queue::default();
         let a = q.add(r);
         let i = q.get_mut(a.id).unwrap();

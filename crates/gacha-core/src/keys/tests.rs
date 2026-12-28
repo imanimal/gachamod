@@ -269,7 +269,9 @@ fn finds_flags_set_elsewhere() {
     assert_eq!(read_keys("m", &[idoc("mod.ini", menu)]).on_screen, "off");
     // the same list run from the body override is
     let drawn = menu.replace("vb0 = ResourceBody\n", "vb0 = ResourceBody\nrun = CommandListArrows\n");
-    assert_eq!(read_keys("m", &[idoc("mod.ini", &drawn)]).on_screen, "own");
+    assert_eq!(read_keys("m", &[idoc("mod.ini", &drawn.replace("$hovering == 0", "$hovering == 1"))]).on_screen, "own");
+    // and a key that asks for 0 works while nobody is drawn, so it doesn't wait for the character
+    assert_eq!(read_keys("m", &[idoc("mod.ini", &drawn)]).on_screen, "off");
     // a part's ini sets the main ini's flag through its namespace
     let main = "namespace = Beacons\\Master\n\n[KeyStyle]\ncondition = $chest_detected == 1\nkey = VK_UP\n$style = 0,1\n\n\
 [Present]\npost $chest_detected = 0\n";
@@ -530,25 +532,38 @@ fn finds_real_clashes_only() {
     let b = write("b", &gated("no_modifiers VK_DOWN"));
     let c = write("c", &gated("VK_DOWN"));
     let d = write("d", &gated("VK_DOWN"));
-    let e = write("e", &plain("ctrl VK_DOWN"));
+    // nobody knows who this one is for, and its mesh is its own
+    let e = write("e", &plain("ctrl VK_DOWN").replace("1a2b3c4d", "5e6f7a8b"));
     let f = write("f", &plain("no_ctrl VK_UP"));
     let g = write("g", &plain("ctrl VK_UP"));
+    let find_clashes = |mods: &[ModEntry]| find_clashes(mods, &clash_lines(mods));
     // a (any time) clashes with b, c, d and e; c and d are the same character; b and c aren't; f and g never fire together
     let mods = vec![mod_at(&a, "a", Some("Ellen")), mod_at(&b, "b", Some("Miyabi")), mod_at(&c, "c", Some("Ellen")),
         mod_at(&d, "d", Some("Ellen")), mod_at(&e, "e", None), mod_at(&f, "f", None), mod_at(&g, "g", None)];
     let found = find_clashes(&mods);
-    assert_eq!(found.len(), 1, "{found:?}");
-    let ids: Vec<&str> = found[0].keys.iter().map(|k| k.mod_id.as_str()).collect();
-    // a and e work any time, c and d are for one character. b waits until it's on screen, so it isn't at fault
-    assert_eq!(ids, vec!["a", "c", "d", "e"]);
-    assert_eq!(found[0].others, [ClashMod { mod_id: "b".into(), name: "Mod b".into() }]);
-    assert!(found[0].keys[0].fixable && !found[0].keys[1].fixable);
+    let said = |c: &KeyClash| (c.fix.clone(), c.keys.iter().map(|k| format!("{}{}", k.mod_id, if k.moves { " moves" } else { "" })).collect::<Vec<_>>(), c.others.iter().map(|o| o.mod_id.clone()).collect::<Vec<_>>());
+    let strs = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    // a, c and d are for one character, so waiting can't end that: two of them take another key. a and e work any time, and
+    // waiting ends that. b waits until it's on screen, so it isn't at fault anywhere
+    assert_eq!(found.iter().map(said).collect::<Vec<_>>(), [("key".to_string(), strs(&["a", "c moves", "d moves"]), strs(&[])), ("check".to_string(), strs(&["a", "e"]), strs(&["b", "c", "d"]))]);
+    assert!(found[1].keys[0].fixable && !found[0].keys[1].fixable);
     // one that always listens beside many that wait: only that one is named
     let found = find_clashes(&[mod_at(&b, "b", Some("Miyabi")), mod_at(&a, "a", Some("Burnice")), mod_at(&c, "c", Some("Ellen"))]);
     assert_eq!((found.len(), found[0].keys.len(), found[0].keys[0].mod_id.as_str(), found[0].others.len()), (1, 1, "a", 2));
     // only gated mods for different characters: nothing
     let found = find_clashes(&[mod_at(&b, "b", Some("Miyabi")), mod_at(&c, "c", Some("Ellen"))]);
     assert!(found.is_empty());
+    // for one character the check is never the way out, whether both work any time or neither does, and however the name is written
+    for pair in [[mod_at(&a, "a", Some("Ellen")), mod_at(&e, "e", Some("ellen"))], [mod_at(&c, "a", Some("Ellen")), mod_at(&d, "e", Some("Ellen"))]] {
+        assert_eq!(find_clashes(&pair).iter().map(said).collect::<Vec<_>>(), [("key".to_string(), strs(&["a", "e moves"]), strs(&[]))]);
+    }
+    // nobody knows who they are for, and both draw the same mesh
+    let body = |key: &str| format!("{}\n[TextureOverrideXIB]\nhash = 9a8b7c6d\nib = ResourceIB\ndrawindexed = auto\n", plain(key));
+    let (h, i) = (write("h", &body("VK_DOWN")), write("i", &body("VK_DOWN")));
+    assert_eq!(find_clashes(&[mod_at(&h, "h", None), mod_at(&i, "i", None)]).iter().map(said).collect::<Vec<_>>(), [("key".to_string(), strs(&["h", "i moves"]), strs(&[]))]);
+    // one that draws nobody can't wait, so it's the one that moves
+    let menu = write("menu", "[KeyMenu]\nkey = VK_DOWN\ntype = cycle\n$menu = 0,1\n\n[TextureOverrideHud]\nhash = 0badf00d\nps-t0 = ResourceHud\n");
+    assert_eq!(find_clashes(&[mod_at(&c, "c", Some("Ellen")), mod_at(&menu, "menu", None)]).iter().map(said).collect::<Vec<_>>(), [("key".to_string(), strs(&["menu moves"]), strs(&["c"]))]);
     // off mods and off keys don't count
     let mut off = mod_at(&a, "a", None);
     off.enabled = false;
@@ -568,6 +583,7 @@ fn the_keys_an_author_forgot_can_wait_too() {
     let other = write("other", &[("m.ini", main)]);
     let k = keys_in("dan", &dan);
     assert_eq!((k.on_screen.as_str(), k.left), ("own", true));
+    let find_clashes = |mods: &[ModEntry]| find_clashes(mods, &clash_lines(mods));
     let mods = [mod_at(&dan, "dan", Some("Remielle Dan")), mod_at(&other, "other", Some("Ellen"))];
     let found = find_clashes(&mods);
     assert_eq!((found.len(), found[0].keys.len(), found[0].keys[0].section.as_str(), found[0].keys[0].fixable), (1, 1, "KeySwapWing", true));
@@ -674,6 +690,92 @@ fn library_mod(name: &str) -> (PathBuf, PathBuf, crate::db::Db, ModEntry) {
     crate::games::save_paths(&db, "gi", &crate::games::GamePaths { mods_dir: Some(mods.to_string_lossy().into_owned()), ..Default::default() }).unwrap();
     let m = crate::library::add_folder(&db, "gi", &dir, None).unwrap();
     (root, dir, db, m)
+}
+
+/// Seen in a mod of the owner: one namespace over several files, its flag declared and cleared in one, set by a draw in another and handed
+/// on each frame, and the keys of a menu in a namespace of its own look at it by name. Those keys wait already.
+#[test]
+fn files_with_one_namespace_share_their_flags() {
+    let base = temp("one-namespace");
+    let write = |name: &str, files: &[(&str, &str)]| { let d = base.join(name); fs::create_dir_all(&d).unwrap(); for (f, t) in files { fs::write(d.join(f), t).unwrap(); } d };
+    let state = "namespace = Bird\n[Constants]\nglobal $active = 0\nglobal $seen = 0\n[Present]\npost $active = $seen\npost $seen = 0\n";
+    let draw = "namespace = Bird\n[TextureOverrideBody]\nhash = 1a2b3c4d\nib = ResourceIB\n$seen = 1\n";
+    let face = "namespace = Bird\n[KeyFace]\ncondition = $active\nkey = VK_F1\ntype = cycle\n$face = 0,1\n[TextureOverrideFace]\nhash = 2b3c4d5e\nps-t0 = ResourceFace\n";
+    let menu = "namespace = BirdUI\n[KeyToggleUI]\ncondition = $\\Bird\\active\nkey = alt 6\ntype = cycle\n$open = 0,1\n[KeyClick]\ncondition = $open\nkey = VK_LBUTTON\ntype = hold\n$down = 1\n";
+    let bird = write("bird", &[("a_state.ini", state), ("b_draw.ini", draw), ("c_face.ini", face), ("d_menu.ini", menu)]);
+    let k = keys_in("bird", &bird);
+    assert!(k.on_screen == "own" && !k.left && k.keys.len() == 3 && k.keys.iter().all(|e| e.on_screen), "{k:?}");
+    // the same mod without any check: one file declares gachamod's flag, and every key waits after it
+    let bare = |t: &str| t.replace("condition = $active\n", "").replace("condition = $\\Bird\\active\n", "").replace("$seen = 1\n", "").replace("post $active = $seen\npost $seen = 0\n", "");
+    let plain = write("plain", &[("a_state.ini", &bare(state)), ("b_draw.ini", &format!("{}[KeyBody]\nkey = VK_F2\ntype = cycle\n$body = 0,1\n", bare(draw))), ("c_face.ini", &bare(face).replace("ps-t0", "ib")), ("d_menu.ini", &bare(menu))]);
+    let mut docs = load(&plain);
+    assert!(on_screen_docs(&mut docs, None, &Signs::default()).is_empty());
+    let text: String = docs.iter().map(|d| String::from_utf8(d.doc.to_bytes()).unwrap()).collect();
+    assert_eq!(text.lines().filter(|l| l.trim().starts_with("global") && l.contains(FLAG)).count(), 1, "{text}");
+    let k = read_keys("plain", &docs);
+    assert!(k.on_screen == "on" && k.keys.iter().all(|e| e.on_screen), "{k:?}");
+    let _ = fs::remove_dir_all(base);
+}
+
+/// Each of these is in a mod of the owner's library, and all of them were called "any time" (2026-12-27).
+#[test]
+fn every_way_an_author_checks_the_screen_counts() {
+    let base = temp("ways");
+    let on = |name: &str, files: &[(&str, &str)]| {
+        let d = base.join(name);
+        fs::create_dir_all(&d).unwrap();
+        for (f, t) in files { fs::write(d.join(f), t).unwrap(); }
+        keys_in(name, &d).keys.iter().map(|e| e.on_screen).collect::<Vec<_>>()
+    };
+    let key = |cond: &str| format!("[KeyA]\ncondition = {cond}\nkey = VK_F1\ntype = cycle\n$a = 0,1\n");
+    let body = |set: &str| format!("[TextureOverrideBody]\nhash = 1a2b3c4d\nib = ResourceIB\n{set}\n");
+    // counts down from the last time it was drawn
+    let count = |cond: &str| format!("[Constants]\nglobal $active = 0\n[Present]\nif $active > 0\n\tpost $active = $active - 1\nendif\n{}{}", key(cond), body("$active = 2"));
+    assert_eq!(on("count", &[("m.ini", &count("$active > 0"))]), [true]);
+    // the draw runs a command list of another file, by its bare name or through the namespace
+    for run in ["RUN = CommandListBody", "run = CommandList\\Bird\\Body"] {
+        let main = format!("namespace = Bird\n[Constants]\nglobal $active = 0\n[Present]\npost $active = 0\n{}{}", key("$active == 1"), body(run));
+        assert_eq!(on("list", &[("m.ini", &main), ("draw.ini", "namespace = Bird\n[CommandListBody]\n$active = 1\ndrawindexed = auto\n")]), [true], "{run}");
+    }
+    // nothing ever sets it, so the key never works at all
+    assert_eq!(on("never", &[("m.ini", &format!("[Constants]\nglobal $active\n[Present]\npost $active = 0\n{}{}", key("$active == 1"), body("")))]), [true]);
+    // works while the character is NOT there, always (it starts as 1), or from the first time they were seen on
+    for (n, t) in [count("$active == 0"), count("!$active"), format!("[Constants]\nglobal $active = 1\n{}{}", key("$active == 1"), body("")), format!("[Constants]\nglobal $active = 0\n{}{}", key("$active == 1"), body("$active = 1"))].iter().enumerate() {
+        assert_eq!(on(&format!("no{n}"), &[("m.ini", t)]), [false], "{t}");
+    }
+    let _ = fs::remove_dir_all(base);
+}
+
+/// Two mods of one character both answer while that character is on screen, so the check changes nothing about it. One press gives the
+/// second one free keys, and its backup brings the clash back.
+#[test]
+fn mods_of_one_character_get_free_keys() {
+    let (root, dir, db, m) = library_mod("free-key");
+    let hat = dir.parent().unwrap().join("Hat");
+    fs::create_dir_all(&hat).unwrap();
+    fs::write(hat.join("Hat.ini"), PLAIN).unwrap();
+    let h = crate::library::add_folder(&db, "gi", &hat, None).unwrap();
+    let look = || clashes(&db, "gi").unwrap();
+    let ways = |l: &[KeyClash]| { let mut w: Vec<(String, String, Vec<Option<String>>)> = l.iter().map(|c| (c.label.clone(), c.fix.clone(), c.keys.iter().filter(|k| k.moves).map(|k| k.to_label.clone()).collect())).collect(); w.sort(); w };
+    let before = ways(&look());
+    assert_eq!(before.len(), 4, "{before:?}");
+    assert!(before.iter().all(|(_, fix, to)| fix == "key" && to.len() == 1), "{before:?}");
+    // a controller's buttons are left to the player, and no key is given out twice
+    let mut free: Vec<String> = before.iter().filter_map(|(_, _, to)| to[0].clone()).collect();
+    free.sort();
+    free.dedup();
+    assert_eq!(free.len(), 3, "{before:?}");
+    for id in [&m.id, &h.id] { on_screen(&db, "gi", id, true, None).unwrap(); }
+    let found = look();
+    assert!(found.len() == 4 && found.iter().all(|c| c.fix == "key"), "{found:?}");
+    let moves: Vec<&ClashKey> = found.iter().flat_map(|c| &c.keys).filter(|k| k.moves && k.to.is_some()).collect();
+    assert!(moves.iter().all(|k| k.mod_id == moves[0].mod_id));
+    let list: Vec<KeyMove> = moves.iter().map(|k| KeyMove { target: KeyTarget { ini: k.ini.clone(), section: k.section.clone(), field: k.field.clone(), index: k.index }, binding: k.to.clone().unwrap() }).collect();
+    let e = rebind_many(&db, "gi", &moves[0].mod_id, &list).unwrap();
+    assert_eq!(ways(&look()).iter().map(|w| w.2.clone()).collect::<Vec<_>>(), [vec![None]], "only the controller's buttons are left");
+    crate::backups::restore(&db, &e.backup.unwrap().id).unwrap();
+    assert_eq!(look().len(), 4);
+    let _ = fs::remove_dir_all(root);
 }
 
 /// What else a new key does is said a sentence each: the window translates sentence by sentence, and has no line for
@@ -1038,9 +1140,58 @@ fn a_file_that_cant_be_written_changes_nothing() {
 fn real_clashes() {
     let (Some(db), Ok(game)) = (std::env::var_os("GACHAMOD_DB"), std::env::var("GACHAMOD_GAME")) else { return };
     for c in clashes(&crate::db::Db::open(Path::new(&db)).unwrap(), &game).unwrap() {
-        println!("{}: {} lines at fault, {} mods wait until they're on screen", c.label, c.keys.len(), c.others.len());
-        for k in &c.keys { println!("    {} [{}] {} {} [{}] on_screen={} fixable={}", k.name, k.character.as_deref().unwrap_or("-"), k.what, k.ini, k.section, k.on_screen, k.fixable); }
+        println!("{} ({}): {} lines at fault, {} mods wait until they're on screen", c.label, c.fix, c.keys.len(), c.others.len());
+        for k in &c.keys { println!("    {} [{}] {} {} [{}] on_screen={} fixable={} moves={} to={}", k.name, k.character.as_deref().unwrap_or("-"), k.what, k.ini, k.section, k.on_screen, k.fixable, k.moves, k.to_label.as_deref().unwrap_or("-")); }
     }
+}
+
+/// Every mod of a real library as if all were on, read only: where the check is offered it takes, and it's never offered for two mods of
+/// one look. Same variables as `real_clashes`; without a game it goes through all of them.
+/// `cargo test -p gacha-core real_ways_out -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn real_ways_out() {
+    let Some(db) = std::env::var_os("GACHAMOD_DB") else { return };
+    let db = crate::db::Db::open(Path::new(&db)).unwrap();
+    let mut wrong = Vec::new();
+    for game in ["gi", "hsr", "zzz", "wuwa", "hi3", "ef"] {
+        let Ok(mut mods) = crate::library::list(&db, game) else { continue };
+        for m in &mut mods { m.enabled = true; }
+        let lines = clash_lines(&mods);
+        let mut found = find_clashes(&mods, &lines);
+        give_keys(&db, game, &mods, &lines, &mut found);
+        let (check, key): (Vec<&KeyClash>, Vec<&KeyClash>) = found.iter().partition(|c| c.fix == "check");
+        let moving: Vec<&ClashKey> = key.iter().flat_map(|c| &c.keys).filter(|k| k.moves).collect();
+        // what is left to look at by hand: keys that count as working any time though the author wrote a condition
+        if std::env::var_os("GACHAMOD_SHOW").is_some() {
+            for m in mods.iter().filter(|m| m.has_keys) {
+                for e in keys_in(&m.id, Path::new(&m.path)).keys.iter().filter(|e| !e.on_screen && e.condition.is_some()) { println!("    {} | {} [{}] | {}", m.name, e.ini, e.section, e.condition.as_deref().unwrap_or_default()); }
+            }
+        }
+        println!("{game}: {} mods, {} key lines. {} clashes the check ends, {} that need a key: {} lines move, {} of them have a free one, {} are on a controller", mods.len(), lines.len(), check.len(), key.len(),
+            moving.len(), moving.iter().filter(|k| k.to.is_some()).count(), moving.iter().filter(|k| is_pad_binding(&k.value)).count());
+        let mut after: HashMap<&str, ModKeys> = HashMap::new();
+        for k in check.iter().flat_map(|c| &c.keys) {
+            let now = after.entry(&k.mod_id).or_insert_with(|| {
+                let mut docs = load(Path::new(&mods.iter().find(|m| m.id == k.mod_id).unwrap().path));
+                on_screen_docs(&mut docs, None, &Signs::default());
+                read_keys(&k.mod_id, &docs)
+            });
+            if !now.keys.iter().any(|e| e.ini == k.ini && e.section == k.section && e.on_screen) { wrong.push(format!("{game}: the check doesn't take in {} {} [{}]", k.name, k.ini, k.section)); }
+        }
+        for c in &check {
+            let on: Vec<&ModEntry> = c.keys.iter().map(|k| k.mod_id.as_str()).chain(c.others.iter().map(|o| o.mod_id.as_str())).filter_map(|id| mods.iter().find(|m| m.id == id)).collect();
+            for (n, a) in on.iter().enumerate() {
+                for b in on[n + 1..].iter().filter(|b| b.id != a.id && b.character.is_some() && b.character == a.character && !crate::library::never_together(a, b)) {
+                    // the two of them share this key, so they are in a clash that needs another key as well
+                    let both = |c: &KeyClash| [&a.id, &b.id].iter().all(|id| c.keys.iter().any(|k| k.mod_id == **id) || c.others.iter().any(|o| o.mod_id == **id));
+                    let share = lines.iter().filter(|l| l.key.mod_id == a.id).any(|l| lines.iter().any(|o| o.key.mod_id == b.id && c.keys.iter().any(|k| k.label == l.key.label || k.label == o.key.label) && overlap(&l.combo, &o.combo)));
+                    if share && !key.iter().any(|c| both(c)) { wrong.push(format!("{game}: {} and {} only get the check on {}", a.name, b.name, c.label)); }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong[..wrong.len().min(30)].join("\n"));
 }
 
 /// The owner's Chenyu Vale Xianyun has "_" on one toggle, beside "[", "]" and "=" on the others (2026-12-27).

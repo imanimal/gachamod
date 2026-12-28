@@ -48,7 +48,7 @@ import { useCardOf } from "../fixes/found";
 import { REASONS, updateLine } from "../fixes/words";
 import { ModSettings } from "./modset/ModSettings";
 import { ModInsides, TopProblems } from "../modtools/ModInsides";
-import { downloadAgain, findOnline, problemKey } from "../modtools/problems";
+import { downloadAgain, problemKey } from "../modtools/problems";
 import { characterNames } from "../characters/roster";
 import {
   addTag, fixForUpdate, getUpdate, openDetails, openFolder, openModPage, patchMods, previewFromGb, removeTag, renameMod, setAdult, setCharacter,
@@ -140,8 +140,8 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
   const [sure, setSure] = useState<Problem[]>([]);
   // what its card in Problems is about comes first here too, with the same button
   const card = useCardOf(game, mod.id), first = card ? mainOf(card) : null;
-  const fileAct = card && first && (card.act === "download" || card.act === "search" || card.act === "update")
-    ? <ActButton game={game} card={card} onAct={() => (card.act === "update" ? getUpdate(game, mod) : card.act === "download" ? downloadAgain(game, card.lint!, card.lint!.problems) : findOnline(card.lint!))} /> : null;
+  const fileAct = card && first && (card.act === "download" || card.act === "update")
+    ? <ActButton game={game} card={card} onAct={() => (card.act === "update" ? getUpdate(game, mod) : downloadAgain(game, card.lint!, card.lint!.problems))} /> : null;
   const files = sure.length > 0 && <TopProblems mod={mod} problems={sure} act={fileAct} />;
   const [name, setName] = useState(mod.name);
   const [character, setChar] = useState(mod.character ?? "");
@@ -385,17 +385,14 @@ export function ModDrawer({ game, mod, mods, onClose, docked }: { game: GameId; 
             {triedNote(health) && <span>{stops([triedNote(health)!], true)}</span>}
             <span className="mod-drawer-health-a">
               {!dead && card?.act === "update" && <UpdateButton game={game} mod={mod} primary title={t("The author has a newer file, which most likely fixes this")} />}
-              {dead && (mod.source ? (<>
+              {dead && mod.source && (<>
                 <UpdateButton game={game} mod={mod} primary={mod.updateAvailable} title={t("Looks on GameBanana for a newer file of this mod and downloads it")} />
                 <Button size="sm" variant="ghost" icon="browse" onClick={() => openModPage(mod)}
                   title={t("Open the mod's GameBanana page. The author or the comments often say when a fix is coming")}>{t("Open mod page")}</Button>
-              </>) : (
-                <Button size="sm" icon="search" onClick={() => go({ view: "browse", search: mod.name })}
-                  title={t("Search GameBanana for a newer version of this mod")}>{t("Search GameBanana")}</Button>
-              ))}
+              </>)}
               {dead && (
                 <Button size="sm" icon="bell-off" onClick={() => void muteDeadEnds(game, [{ modId: mod.id, name: mod.name, enabled: mod.enabled }])}
-                  title={mod.enabled ? t("Turns the mod off and hides the warning until you install a newer version. Undo turns it back on") : t("Hide this warning until you install a newer version")}>{mod.enabled ? t("Turn off and wait") : t("Wait for an update")}</Button>
+                  title={!mod.source ? (mod.enabled ? t("Turns the mod off and hides it here. Undo turns it back on") : t("Hides the mod here. Show again is under Ignored")) : mod.enabled ? t("Turns the mod off and hides the warning until you install a newer version. Undo turns it back on") : t("Hide this warning until you install a newer version")}>{!mod.source ? (mod.enabled ? t("Turn off") : t("Hide")) : mod.enabled ? t("Turn off and wait") : t("Wait for an update")}</Button>
               )}
               {health.status !== "unfixable" && (
                 <Button size="sm" variant={health.reviewed === false ? "secondary" : "primary"} icon="wand" busy={fixerBusy.has(`mod:${mod.id}`)} progress={fixFill} onClick={() => void fixForUpdate(game, [mod])}

@@ -34,6 +34,9 @@ describe("outfits", () => {
     expect(id("zzz", "Belle", "Belle Summer Bikini")).toBeNull();
     expect(id("zzz", "Sunna", "Sunna Maid")).toBeNull();
     expect(id("gi", "Jean", "Sea Breeze Dandelion for default Jean")).toBeNull();
+    for (const n of ["Jean (+Sea Breeze) - Bottom Heavy", "Oiled Jean + Sea Breeze Dandelion", "Jean Swimsuit & Sea Breeze", "Hefty Jean |+Sea Breeze|"]) expect(id("gi", "Jean", n), n).toBeNull();
+    expect(id("gi", "Jean", "Jean (+Sea Breeze) (Sea Breeze Dandelion)")).toBe("sea-breeze-dandelion");
+    expect(id("gi", "Jean", "Jean Sea Breeze & Eye Fix")).toBe("sea-breeze-dandelion");
     expect(id("gi", "Jean", "Jean Sea Breeze to Base")).toBeNull();
     expect(id("gi", "Jean", "Sea Breeze Dandelion over Jean")).toBeNull();
     expect(id("gi", "Jean", "Jean Sea Breeze and Gunnhildr's Legacy pack")).toBeNull();

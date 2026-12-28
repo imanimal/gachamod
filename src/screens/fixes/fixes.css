@@ -35,9 +35,13 @@
 .fix-tick .check-box { margin: 0; width: 1.5rem; height: 1.5rem; }
 .mod-card.fix-card .mod-card-badges { left: 2.5rem; min-height: 1.6rem; align-items: center; }
 
+/* a name opens its mod, and beside the names the card's own click goes through */
+.mod-card.fix-card .mod-card-name { position: static; }
+.fix-card .mod-card-name .tp-link { position: relative; max-width: 100%; }
+.fix-card:not(.is-pair) .mod-card-name .tp-link { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; }
 /* two names, a line each */
 .mod-card.fix-card.is-pair .mod-card-name { display: flex; flex-direction: column; }
-.is-pair .mod-card-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.is-pair .mod-card-name > * { align-self: flex-start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* two mods that get in each other's way: half a picture each, with what they share in the middle */
 .fix-pair { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 2px; overflow: hidden; }

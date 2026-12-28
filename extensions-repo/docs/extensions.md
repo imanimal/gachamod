@@ -212,7 +212,7 @@ things with one call where there is one. The app's own rules stay: turning a ski
 | `storage.get(key)`, `.set(key, value)`, `.remove(key)`, `.all()` | | Data the extension saves, any JSON, 1 MB in all. `get` gives `null` for a key that isn't there |
 | `toast(text, bad)` | | Shows a short message. `bad: true` for an error |
 | `go({ view, character, search, tab, modId })` | | Opens a page of the app. Only right after a click. `view` is `home`, `library` (Mods), `browse`, `downloads`, `profiles` or `settings`: `go({ view: "library", character: "Furina" })`, `go({ view: "library", modId: mod.id })`, `go({ view: "browse", search: "hat" })` |
-| `openUrl(url)` | | Opens an https link in the browser. Only right after a click |
+| `openUrl(url)` | | Opens an https link. A mod, tool, member, game or category of GameBanana opens in gachamod, everything else in the browser. Only right after a click |
 | `close()` | | Closes the panel a menu entry opened |
 | `fetch(url, { method, headers, body })` | `net` | `{ status, ok, contentType, body, text(), json() }`. `body` is text. `json()` and `text()` aren't promises. No redirects, no cookies, 8 MB at most |
 | `readFile(path)`, `readJson(path)` | `files` | A file's text, or its JSON. 8 MB at most |

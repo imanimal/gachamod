@@ -12,9 +12,10 @@ export type FixView = "fix" | "none" | "ignored" | "history";
 
 /** The card's one button. "fix": the checked fixes; "back": take back a wrong fix of gachamod's own; "update": the author has a
  *  newer file; "choose": the player says what stays; "try": fixes nobody checked; "go": somewhere else has it; "download": get
- *  the mod again; "search": find it on GameBanana; "wait": turn it off until the author updates it; "again": a fix that
- *  didn't help before; "gate": make the keys work only while the mod is on screen; "open": only its details. */
-export type Act = "fix" | "back" | "update" | "choose" | "try" | "go" | "download" | "search" | "wait" | "again" | "gate" | "open";
+ *  the mod again, for one that has a page; "wait": turn it off until the author updates it; "again": a fix that
+ *  didn't help before; "gate": make the keys work only while the mod is on screen; "free": give free keys to mods
+ *  that can be on screen together; "open": only its details. */
+export type Act = "fix" | "back" | "update" | "choose" | "try" | "go" | "download" | "wait" | "again" | "gate" | "free" | "open";
 
 interface Base {
   /** The card in its view, and in the selection. */
@@ -68,15 +69,16 @@ function actOf(health: ModHealthRow | null, problems: Problem[], states: FixStat
   if (has("choose")) return { act: "choose", view: "fix" };
   if (has("try")) return { act: "try", view: "fix" };
   if (has("go")) return { act: "go", view: "fix" };
-  if (bad && needsDownload(problems)) return { act: linked ? "download" : "search", view: "fix" };
+  // a mod that came from nowhere has nothing to download again, and looking for one by its name is no fix
+  if (bad && linked && needsDownload(problems)) return { act: "download", view: "fix" };
   if (health?.status === "unfixable") return { act: "wait", view: "none" };
   if (has("again")) return { act: "again", view: "none" };
   // a missing file that rarely shows in game: a new download may bring it, so it's offered, but nobody has to fix it
-  if (needsDownload(problems)) return { act: linked ? "download" : "search", view: "none" };
+  if (linked && needsDownload(problems)) return { act: "download", view: "none" };
   return { act: "open", view: "none" };
 }
 
-const RANK: Record<Act, number> = { fix: 0, back: 0, gate: 0, update: 1, choose: 2, try: 3, go: 4, download: 5, search: 5, wait: 6, again: 7, open: 8 };
+const RANK: Record<Act, number> = { fix: 0, back: 0, gate: 0, free: 0, update: 1, choose: 2, try: 3, go: 4, download: 5, wait: 6, again: 7, open: 8 };
 const byName = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 /** The mod, or a part of it, doesn't show in the game: an update broke it or its files are broken. */
 export const notWorking = (c: ModCard) => c.health?.status === "unfixable" || c.health?.status === "broken" || !!c.lint?.problems.some((p) => p.severity === "bad");
@@ -127,16 +129,16 @@ export function buildCards(f: Found, aside: Aside, filter: ProblemFilter, words:
     }
   }
   if (showsKind(filter, "keys")) {
-    // the keys the same mods share are one card
+    // the keys the same mods share, and that the same thing ends, are one card
     const shared = new Map<string, KeyClash[]>();
     for (const c of f.clashes) {
       if (!textMatches(words, [c.label, ...c.keys.flatMap((k) => [k.name, k.character, k.what])])) continue;
-      const at = `${aside.clash(c) ? "ignored" : "fix"}|${clashIds(c)}`;
+      const at = `${aside.clash(c) ? "ignored" : "fix"}|k:${clashIds(c)}${endsBy(c)}`;
       shared.set(at, [...(shared.get(at) ?? []), c]);
     }
     for (const [at, clashes] of shared) {
       const cut = at.indexOf("|");
-      out[at.slice(0, cut) as "ignored" | "fix"].push({ type: "keys", id: `k:${at.slice(cut + 1)}`, clashes, mods: several(clashes.flatMap((c) => c.keys)), act: clashes.some(gateable) ? "gate" : "choose", view: "fix", on: true });
+      out[at.slice(0, cut) as "ignored" | "fix"].push({ type: "keys", id: at.slice(cut + 1), clashes, mods: several(clashes.flatMap((c) => c.keys)), act: keysAct(clashes), view: "fix", on: true });
     }
   }
   for (const l of Object.values(out) as Card[][]) l.sort(order);
@@ -148,16 +150,18 @@ export const kindsOf = (c: Card): string[] => (c.type !== "mod" ? [c.type] : [..
 /** This card and the others that have nothing wrong but what it has: setting them aside together hides nothing else. */
 export const similar = (c: Card, list: readonly Card[]): Card[] => { const mine = new Set(kindsOf(c)); return list.filter((x) => x.id === c.id || kindsOf(x).every((k) => mine.has(k))); };
 
-/** One press helps: a mod at fault listens to the key at any time, and its keys can be made to wait until it's on screen. */
-export const gateable = (c: KeyClash) => c.keys.some((k) => !k.onScreen && k.fixable);
+/** The check where it ends the clash. Mods that can be on screen together get free keys, and where none is free the player gives one. */
+const keysAct = (l: KeyClash[]): Act => (l.every((c) => c.fix === "check") ? "gate" : l.some((c) => c.keys.some((k) => k.moves && k.to)) ? "free" : "choose");
 /** The names of what these mods both change, without the hashes. Empty when the files don't name them. */
 export const sharedNames = (g: ConflictGroup): string[] => [...new Set((g.mods[0]?.parts ?? []).map((p) => partName(p)).filter((n): n is string => !!n))];
 /** "Hair (0a1b2c3d)" is Hair; a hash alone has no name. */
 export const partName = (p: string): string | null => (/^[0-9a-f]{8,}$/i.test(p) ? null : p.replace(/ \([0-9a-f]{8}\)$/i, ""));
 
 const clashIds = (c: KeyClash) => [...new Set(c.keys.map((k) => k.modId))].sort().join("+");
+/** The same mods can share a key in both ways, which are two things to fix. */
+const endsBy = (c: KeyClash) => (c.fix === "check" ? "|check" : "");
 /** A clash is its key plus the mods sharing it, so another mod joining it is a new one. */
-export const clashKey = (c: KeyClash) => `${c.label}|${clashIds(c)}`;
+export const clashKey = (c: KeyClash) => `${c.label}|${clashIds(c)}${endsBy(c)}`;
 
 /** How many things are wrong on a card. */
 export const countOf = (c: Card) => (c.type === "mod" ? (c.health ? 1 : 0) + (c.lint?.problems.length ?? 0) : 1);
@@ -166,7 +170,7 @@ export const countOf = (c: Card) => (c.type === "mod" ? (c.health ? 1 : 0) + (c.
  *  null for what a game update did. */
 export function mainOf(c: ModCard): Problem | null {
   const list = c.lint?.problems ?? [];
-  if (c.act === "download" || c.act === "search") { const p = list.filter((x) => needsDownload([x])); return p.find((x) => x.severity === "bad") ?? p[0] ?? null; }
+  if (c.act === "download") { const p = list.filter((x) => needsDownload([x])); return p.find((x) => x.severity === "bad") ?? p[0] ?? null; }
   const want = c.act === "back" ? "fix" : c.act === "fix" || c.act === "try" || c.act === "choose" || c.act === "go" ? c.act : null;
   const mine = want ? list.filter((p) => fileFix(p) === want) : [];
   if (c.health && (!want || updateFix(c.health) === want || !mine.length)) return null;

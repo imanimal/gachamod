@@ -85,7 +85,7 @@ pub async fn settings_import_undo(st: State<'_, AppState>, backup: String) -> Re
 //
 // Tauri's updater reads latest.json from the release GitHub marks Latest (tauri.conf.json: plugins > updater) and only
 // accepts an installer signed with the release key. That release's version is the one every copy should run: any
-// other version, higher or lower, is an update (`app_update::is_update`, set as the updater's version comparator), a
+// other version, higher or lower, is an update where the feed names no build (`app_update::Meta::moves`), a
 // lower one only when the release is a revert (`Meta::moves`).
 // The `gachamod` object in latest.json (`app_update::Meta`, written by scripts/release.mjs) says whether it's a next
 // version, a fix or a revert, which only changes the wording, and whether it's forced: a forced update downloads and
@@ -109,8 +109,8 @@ pub struct Updates {
     ready: Mutex<Option<(Update, Vec<u8>)>>,
     /// One download at a time.
     downloading: AtomicBool,
-    /// The version a background check last told about, so it says so once.
-    told: Mutex<Option<String>>,
+    /// The release a background check last told about, so it says so once.
+    told: Mutex<Option<(String, Option<u32>)>>,
 }
 
 fn app_version(app: &AppHandle) -> String { app.package_info().version.to_string() }
@@ -131,10 +131,19 @@ fn installs_unasked(app: &AppHandle, u: &Update) -> bool {
     match auto_mode(app) { AutoMode::Install => true, AutoMode::Tell => meta(u).force, AutoMode::Off => false }
 }
 
+/// Which release `u` is: two of them can have one version.
+fn id_of(u: &Update) -> (String, Option<u32>) { (u.version.clone(), meta(u).build) }
+
+/// What the window hears about `u`. `same`: it is called like the copy that runs, so its number says nothing.
+fn note_of(app: &AppHandle, u: &Update) -> Done {
+    let r = release_of(app, u);
+    Done { same: !app_update::is_update(&u.version, &app_version(app)), version: u.version.clone(), kind: r.kind, build: meta(u).build }
+}
+
 fn release_of(app: &AppHandle, u: &Update) -> Release {
     let m = meta(u);
     let mut r = Release::new(&u.version, u.body.as_deref(), u.date.map(|d| d.to_string()));
-    r.kind = m.kind_for(&u.version, &app_version(app));
+    r.kind = m.kind_for(&u.version, &app_version(app), gacha_core::BUILD);
     r.force = m.force;
     r
 }
@@ -142,11 +151,11 @@ fn release_of(app: &AppHandle, u: &Update) -> Release {
 /// What's known without asking the feed again.
 fn status(app: &AppHandle, reachable: bool) -> UpdateCheck {
     let up = app.state::<Updates>();
-    let ready = up.ready.lock().unwrap().as_ref().map(|(u, _)| u.version.clone());
-    let found = up.found.lock().unwrap().as_ref().map(|u| release_of(app, u));
+    let ready = up.ready.lock().unwrap().as_ref().map(|(u, _)| u.clone());
     // a download still counts while a check couldn't reach the feed (`ask` drops one the feed no longer points at)
-    let release = found.or_else(|| up.ready.lock().unwrap().as_ref().map(|(u, _)| release_of(app, u)));
-    let is_ready = matches!((&ready, &release), (Some(v), Some(r)) if *v == r.version);
+    let it = up.found.lock().unwrap().clone().or_else(|| ready.clone());
+    let is_ready = matches!((&ready, &it), (Some(r), Some(u)) if id_of(r) == id_of(u));
+    let release = it.map(|u| release_of(app, &u));
     UpdateCheck { current: app_version(app), reachable, available: release.is_some(), ready: is_ready, release }
 }
 
@@ -157,22 +166,21 @@ const RELEASES_HINT: &str = "Get the newest version from gachamod's releases pag
 /// fix it; an answer the updater can't use is an error, since it won't.
 async fn ask(app: &AppHandle) -> Result<UpdateCheck> {
     use tauri_plugin_updater::Error as U;
-    // the Latest release's version is the one to run, so a lower one is an update too
-    let builder = app.updater_builder().timeout(Duration::from_secs(30))
-        .version_comparator(|current, remote| app_update::is_update(&remote.version.to_string(), &current.to_string()));
+    // which one it is stands in the rest of the feed (`Meta::moves` below), never in the version
+    let builder = app.updater_builder().timeout(Duration::from_secs(30)).version_comparator(|_, _| true);
     let res = match builder.build() {
         Ok(u) => u.check().await,
         Err(e) => Err(e),
     };
     match res {
         Ok(found) => {
-            let found = found.filter(|u| meta(u).moves(&u.version, &app_version(app)));
+            let found = found.filter(|u| meta(u).moves(&u.version, &app_version(app), gacha_core::BUILD));
             let up = app.state::<Updates>();
             // the feed points somewhere else now (a revert, or back to this version): a download of what it pointed
             // at before mustn't install
-            let want = found.as_ref().map(|u| u.version.clone());
+            let want = found.as_ref().map(id_of);
             let mut ready = up.ready.lock().unwrap();
-            if ready.as_ref().is_some_and(|(u, _)| Some(&u.version) != want.as_ref()) {
+            if ready.as_ref().is_some_and(|(u, _)| Some(id_of(u)) != want) {
                 gacha_core::logs::info("Update: the Latest release changed, so the earlier download won't install");
                 *ready = None;
             }
@@ -244,8 +252,8 @@ pub async fn app_update_install(app: AppHandle) -> Result<()> {
     gacha_core::sandbox::refuse(gacha_core::sandbox::NO_UPDATE)?;
     let up = app.state::<Updates>();
     let found = up.found.lock().unwrap().clone();
-    let have = up.ready.lock().unwrap().as_ref().map(|(u, _)| u.version.clone());
-    if let Some(f) = found.filter(|f| have.as_deref() != Some(f.version.as_str())) {
+    let have = up.ready.lock().unwrap().as_ref().map(|(u, _)| id_of(u));
+    if let Some(f) = found.filter(|f| have != Some(id_of(f))) {
         download(&app, f).await?;
     }
     // closing now would cut off mods being moved or written halfway
@@ -282,14 +290,14 @@ pub fn start_auto_update(app: AppHandle) {
                 let c = find(&app).await;
                 let found = app.state::<Updates>().found.lock().unwrap().clone();
                 if let Some(u) = found {
-                    let said = serde_json::json!({ "version": u.version, "kind": release_of(&app, &u).kind });
+                    let said = note_of(&app, &u);
                     let force = meta(&u).force;
                     if !installs_unasked(&app, &u) {
                         let up = app.state::<Updates>();
                         let mut told = up.told.lock().unwrap();
-                        if told.as_deref() != Some(u.version.as_str()) {
+                        if *told != Some(id_of(&u)) {
                             let _ = app.emit(UPDATE_FOUND, &said);
-                            *told = Some(u.version.clone());
+                            *told = Some(id_of(&u));
                         }
                     } else if !c.ready {
                         match download(&app, u).await {
@@ -310,14 +318,14 @@ pub fn start_auto_update(app: AppHandle) {
 /// A forced update is about to install without asking: keep what it is, so the new version can say so once.
 fn note_forced(app: &AppHandle, u: &Update) {
     if !meta(u).force { return; }
-    let said = serde_json::json!({ "version": u.version, "kind": release_of(app, u).kind });
+    let said = serde_json::to_value(note_of(app, u)).unwrap_or_default();
     let st = app.state::<AppState>();
     let Ok(d) = st.db.lock() else { return };
     let _ = d.set_setting_json(FORCED, &said);
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct Done { pub version: String, pub kind: Kind }
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct Done { pub version: String, pub kind: Kind, #[serde(default)] pub same: bool, #[serde(default, skip_serializing_if = "Option::is_none")] pub build: Option<u32> }
 
 /// A forced update installed this version without asking: what to tell the player, once.
 #[tauri::command(async)]
@@ -326,7 +334,7 @@ pub fn app_update_done(app: AppHandle, st: State<'_, AppState>) -> Result<Option
     let Some(done) = d.setting(FORCED)? else { return Ok(None) };
     d.clear_setting(FORCED)?;
     // an install that didn't happen (cancelled, failed) leaves nothing to tell
-    Ok(serde_json::from_str::<Done>(&done).ok().filter(|x| !app_update::is_update(&x.version, &app_version(&app))))
+    Ok(serde_json::from_str::<Done>(&done).ok().filter(|x| x.build.map_or(!app_update::is_update(&x.version, &app_version(&app)), |b| b == gacha_core::BUILD)))
 }
 
 /// At quit: run a downloaded update's installer, without opening gachamod again after. Only with automatic updates

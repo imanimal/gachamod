@@ -40,8 +40,9 @@ export interface SetupInfo {
   games: GameChoice[];
 }
 export interface GameChoice { id: string; name: string; short: string; accent: string }
-/** GitHub's Latest release. `kind` is what latest.json calls it: next, fix or revert (null on older releases). */
-export interface LatestRelease { version: string; kind: string | null }
+/** GitHub's Latest release. `kind` is what latest.json calls it: next, fix or revert (null on older releases). `newer`: a newer build
+ *  than this setup's, which the version alone can't say. */
+export interface LatestRelease { version: string; kind: string | null; newer: boolean }
 export interface Step { step: string; text: string; value: number | null; hold: string | null }
 /** `games`: the games picked on the card, handed to a fresh install's first start. */
 export interface InstallOpts { dir: string | null; desktop: boolean; quickstart: boolean; admin: boolean; games: string[] }
@@ -152,7 +153,7 @@ async function demo(cmd: string, args?: Record<string, unknown>): Promise<unknow
     case "data_size": await sleep(700); return 2_576_980_378;
     case "found_games": { await sleep(300); const f = p.get("found") ?? "zzz,gi"; return f === "none" ? [] : f.split(","); }
     case "install": await steps([["unpack", "Unpacking the installer", 400], ["copy", "Copying gachamod", 1600]]); return "C:\\Users\\you\\AppData\\Local\\gachamod";
-    case "latest": await sleep(900); if (p.get("offline")) throw "Couldn't reach GitHub. Check your internet connection."; return { version: p.get("latest") ?? "0.1.2", kind: p.get("kind") };
+    case "latest": await sleep(900); if (p.get("offline")) throw "Couldn't reach GitHub. Check your internet connection."; return { version: p.get("latest") ?? "0.1.2", kind: p.get("kind"), newer: p.get("newer") === "1" };
     case "update": await steps([["download", `Downloading gachamod ${p.get("latest") ?? "0.1.2"}`, 1800], ["verify", "Checking the download", 500], ["copy", "Updating gachamod", 1200]]); return "C:\\Users\\you\\AppData\\Local\\gachamod";
     case "apply": await steps([["verify", "Checking the download", 500], ["close", "Waiting for gachamod to close", 700], ["copy", "Updating gachamod", 1600]]); return "C:\\Users\\you\\AppData\\Local\\gachamod";
     case "repair": await steps([["download", "Downloading gachamod 0.1.1", 1800], ["verify", "Checking the download", 500], ["copy", "Putting back gachamod", 1200]]); return "";

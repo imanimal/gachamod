@@ -86,7 +86,7 @@ mod parts;
 pub use parts::{merge, parts, parts_in, set_part, ModPart};
 pub(crate) use parts::{drawn_by, same_look};
 mod bodies;
-pub(crate) use bodies::{a_skin, another_form, for_outfit, forget as forget_bodies, never_together};
+pub(crate) use bodies::{a_skin, another_form, fit_together, for_outfit, forget as forget_bodies, never_together};
 mod splits;
 pub use splits::{leave_splits, put_together, splits, take_apart, Split, SplitBack, SplitPart, SplitsDone};
 pub(crate) use splits::states_of;
@@ -827,7 +827,7 @@ fn compute_conflicts(entries: &mut [ModEntry], hashes: &[Vec<String>], live: &Ha
             for &b in v {
                 // two live mods of one character never show together
                 let same_group = live.get(&entries[a].id).is_some_and(|g| live.get(&entries[b].id) == Some(g));
-                if a != b && !same_group && !others[a].contains(&b) && !ignored.contains(&ini::pair_key(&entries[a].id, &entries[b].id)) && !never_together(&entries[a], &entries[b]) { others[a].insert(b); }
+                if a != b && !same_group && !others[a].contains(&b) && !ignored.contains(&ini::pair_key(&entries[a].id, &entries[b].id)) && !fit_together(&entries[a], &entries[b]) { others[a].insert(b); }
             }
         }
     }
@@ -1814,6 +1814,8 @@ pub fn update_meta(db: &Db, game: &str, id: &str, patch: &MetaPatch) -> Result<M
         (e.outfit, e.outfit_set) = crate::outfits::for_entry(&e, sc.outfit.as_deref(), &ini::quick_facts(&dir).hashes);
     }
     save_row(db, &e)?;
+    // it has no conflict with its parent, and one again without it
+    if patch.parent.is_some() { recount_conflicts(db, game); e = get(db, game, id)?; }
     if patch.pick.is_some() && e.loaded() { devtools::mark_changed(game); }
     // a sub-mod shows next to its parent, which its character's live group can't do (it shows one of its mods at a
     // time): it leaves that group, and keeps showing or staying off as it did. A group of its own (live.rs `solo`) is

@@ -184,7 +184,7 @@ fn run(s: Setup) {
             let w = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("setup.html".into()))
                 .title(title)
                 // until the page draws: a webview is white by itself
-                .background_color(tauri::window::Color(0x0c, 0x0e, 0x13, 0xff))
+                .background_color(if look::is_light(&look, sys::windows_is_light()) { tauri::window::Color(0xf3, 0xf4, 0xf7, 0xff) } else { tauri::window::Color(0x0c, 0x0e, 0x13, 0xff) })
                 .inner_size(800.0, 520.0)
                 .resizable(false)
                 .maximizable(false)

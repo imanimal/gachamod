@@ -5,7 +5,7 @@ import { Button } from "../../ui/kit";
 import { possibleFixNote } from "../../lib/fixes";
 import { t } from "../../lib/i18n";
 import { isPossibleFix } from "./fixKinds";
-import { applyFix, fixHint, fixIcon, fixLabel } from "./problems";
+import { applyFix, fixHint, fixIcon, fixLabel, leadsNowhere } from "./problems";
 import { KeyChip } from "../../ui/KeyEditor";
 
 /** The key a "key" fix changes: a click on it and the next press is the new one, whatever gachamod would have picked. */
@@ -30,11 +30,12 @@ export function FixButton({ game, m, fix, votes, busyKey, busy, run, onDone }: {
   // a fix that failed may have found the mod already changed, so the list reloads either way
   const make = (f: ProblemFix) => void run(busyKey, async () => { await applyFix(game, m, f); onDone?.(); });
   const possible = isPossibleFix(fix) || !!votes?.fails;
+  if (leadsNowhere(game, fix, m)) return null;
   const pick = fix.kind === "key" && <KeyPick game={game} m={m} fix={fix} busyKey={busyKey} busy={busy} run={run} onDone={onDone} />;
   if (pick && !fix.to) return <span className="tp-fix row">{pick}</span>;
   return (
     <span className={possible ? "tp-fix tp-fix-possible" : "tp-fix row"}>
-      <Button size="sm" variant={possible ? "secondary" : fix.kind === "find" || fix.kind === "page" ? undefined : "primary"} icon={fixIcon(game, fix, m)} busy={busy === busyKey} disabled={!!busy} title={fixHint(game, fix, m)} onClick={() => make(fix)}>{fixLabel(game, fix, m)}</Button>
+      <Button size="sm" variant={possible ? "secondary" : fix.kind === "find" || fix.kind === "page" ? undefined : "primary"} icon={fixIcon(game, fix)} busy={busy === busyKey} disabled={!!busy} title={fixHint(game, fix)} onClick={() => make(fix)}>{fixLabel(game, fix)}</Button>
       {pick}
       {possible && <span className="hint fx-possible">{possibleFixNote(votes)}</span>}
     </span>
