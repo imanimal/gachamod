@@ -75,7 +75,7 @@ export const api = {
   latest: () => call<LatestRelease>("latest"),
   /** Where gachamod goes when this folder is picked: into a folder of its own in it, unless it's empty or gachamod's already. */
   installDir: (picked: string) => call<string>("install_dir", { picked }),
-  uninstall: (deleteData: boolean, takeMods: boolean) => call<void>("uninstall", { deleteData, takeMods }),
+  uninstall: (deleteData: boolean, takeMods: boolean) => call<{ left: string[]; mods: boolean; data: boolean } | undefined>("uninstall", { deleteData, takeMods }),
   stop: () => call<void>("stop"),
   openApp: (dir?: string) => call<void>("open_app", { dir: dir ?? null }),
   openPage: (url: string) => (inTauri() ? call<void>("open_page", { url }) : Promise.resolve(void window.open(url, "_blank"))),

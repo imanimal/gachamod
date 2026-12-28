@@ -10266,5 +10266,6 @@
  "An update for gachamod is ready": "Обновление gachamod готово",
  "An update for gachamod is out": "Вышло обновление gachamod",
  "An update for gachamod is ready and installs when you close it": "Обновление gachamod готово и установится, когда вы его закроете",
- "gachamod updated itself": "gachamod обновился"
+ "gachamod updated itself": "gachamod обновился",
+ "Windows kept these files. You can delete them yourself:": "Windows не удалила эти файлы. Их можно удалить вручную:"
 }

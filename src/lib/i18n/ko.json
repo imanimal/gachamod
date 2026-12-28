@@ -7831,5 +7831,6 @@
  "An update for gachamod is ready": "gachamod 업데이트가 준비되었습니다",
  "An update for gachamod is out": "gachamod 업데이트가 나왔습니다",
  "An update for gachamod is ready and installs when you close it": "gachamod 업데이트가 준비되었으며, 닫으면 설치됩니다",
- "gachamod updated itself": "gachamod가 자동으로 업데이트되었습니다"
+ "gachamod updated itself": "gachamod가 자동으로 업데이트되었습니다",
+ "Windows kept these files. You can delete them yourself:": "Windows에서 다음 파일을 삭제하지 못했습니다. 직접 삭제할 수 있습니다:"
 }

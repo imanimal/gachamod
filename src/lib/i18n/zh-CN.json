@@ -8400,5 +8400,6 @@
  "An update for gachamod is ready": "gachamod 的更新已准备好",
  "An update for gachamod is out": "gachamod 有更新了",
  "An update for gachamod is ready and installs when you close it": "gachamod 的更新已准备好，关闭时会安装",
- "gachamod updated itself": "gachamod 已自动更新"
+ "gachamod updated itself": "gachamod 已自动更新",
+ "Windows kept these files. You can delete them yourself:": "Windows 没能删除这些文件，你可以自己删除："
 }

@@ -32,6 +32,10 @@ pub struct Cli {
     /// background.
     pub quiet: bool,
     pub open_background: bool,
+    /// The part of an uninstall that needs an administrator, without a window (`--take-out`, with `--with-mods`, `--with-data`).
+    pub take_out: bool,
+    pub with_mods: bool,
+    pub with_data: bool,
 }
 
 pub fn parse() -> Cli { parse_args(std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned())) }
@@ -52,6 +56,9 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Cli {
             "--open" => c.open = true,
             "--quiet" => c.quiet = true,
             "--open-background" => c.open_background = true,
+            "--take-out" => c.take_out = true,
+            "--with-mods" => c.with_mods = true,
+            "--with-data" => c.with_data = true,
             "/s" | "/p" | "/update" | "/r" | "/ns" => c.nsis = true,
             _ if l.starts_with("--theme=") || l.starts_with("/theme=") => c.theme = a.split_once('=').map(|(_, v)| v.to_string()),
             _ if l.starts_with("/d=") || l.starts_with("_?=") || l == "/args" => c.nsis = true,

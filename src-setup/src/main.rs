@@ -64,6 +64,7 @@ fn main() {
     std::hint::black_box(cli::APPLY_QUIET_MARK);
     let own = payload::own_exe();
     let cli = cli::parse();
+    if cli.take_out { std::process::exit(jobs::take_out_as_admin(cli.with_mods, cli.with_data)); }
     let payload = own.as_ref().and_then(payload::find);
     gacha_trust::sweep();
 
@@ -390,10 +391,10 @@ async fn apply(app: AppHandle, s: State<'_, Setup>) -> Result<String, String> {
 async fn latest() -> Result<jobs::Latest, String> { jobs::latest_version().await }
 
 #[tauri::command]
-async fn uninstall(app: AppHandle, s: State<'_, Setup>, delete_data: bool, take_mods: bool) -> Result<(), String> {
+async fn uninstall(app: AppHandle, s: State<'_, Setup>, delete_data: bool, take_mods: bool) -> Result<jobs::Uninstalled, String> {
     let _busy = Busy::start(&s.busy)?;
     let dir = s.dir.clone().ok_or("gachamod isn't installed.")?;
-    tauri::async_runtime::spawn_blocking(move || jobs::uninstall(&app, &dir, delete_data, take_mods)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || jobs::uninstall(&app, &dir, delete_data, take_mods)).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]

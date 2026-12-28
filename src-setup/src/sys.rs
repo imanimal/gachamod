@@ -198,6 +198,26 @@ pub fn launch_background(exe: &Path) -> Result<(), String> {
     started.or_else(|_| launch(exe))
 }
 
+/// Run this setup again as administrator with `args`, without a window, and wait. False when Windows was told no.
+pub fn run_as_admin(args: &str) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::WaitForSingleObject;
+    use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let (verb, file, args) = (wide(OsStr::new("runas")), wide(exe.as_os_str()), wide(OsStr::new(args)));
+    // SAFETY: all zero is a valid SHELLEXECUTEINFOW; the strings are NUL-ended and outlive the call; the process handle is closed once.
+    unsafe {
+        let mut i: SHELLEXECUTEINFOW = std::mem::zeroed();
+        i.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+        i.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+        (i.lpVerb, i.lpFile, i.lpParameters) = (verb.as_ptr(), file.as_ptr(), args.as_ptr());
+        if ShellExecuteExW(&mut i) == 0 || i.hProcess.is_null() { return false; }
+        WaitForSingleObject(i.hProcess, 60_000);
+        CloseHandle(i.hProcess);
+    }
+    true
+}
+
 /// Open a web page in the default browser.
 pub fn open_url(url: &str) -> bool {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
@@ -264,7 +284,7 @@ pub fn dir_size(dir: &Path) -> u64 {
     }).sum()
 }
 
-fn wide(s: &OsStr) -> Vec<u16> { s.encode_wide().chain(Some(0)).collect() }
+pub fn wide(s: &OsStr) -> Vec<u16> { s.encode_wide().chain(Some(0)).collect() }
 
 /// F10 and Alt open Windows' keyboard menu, which stops the window's thread until a click: an install would seem to hang.
 /// The same as src-tauri/src/keymenu.rs. Call it on the window's own thread.

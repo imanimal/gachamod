@@ -335,26 +335,46 @@ fn verify_with(key: &str, data: &[u8], sig: &str) -> Result<(), String> {
 
 /// Skin switching in Silver Palace puts two program files into the game's folder (gacha-core paks/silverium.rs). The game would go
 /// on loading them once gachamod is gone, so they go first. Only the ones gachamod put there, unchanged.
-fn take_out_silverium(data: &Path) -> Result<(), String> {
-    let Ok(win) = std::fs::read_to_string(data.join("silverium").join("in-game.txt")) else { return Ok(()) };
+fn take_out_silverium(data: &Path) -> Left {
+    let mut left = Left::new();
+    let Ok(win) = std::fs::read_to_string(data.join("silverium").join("in-game.txt")) else { return left };
     let win = PathBuf::from(win.trim());
     let list = win.join("SilveriumMods").join("gachamod-silverium.json");
-    let Ok(ours) = std::fs::read_to_string(&list) else { return Ok(()) };
+    let Ok(ours) = std::fs::read_to_string(&list) else { return left };
     // the runtime is Silverium's own or one of gachamod's builds of it
     for (name, sizes) in [("winmm.dll", &[7_920_488][..]), ("SilveriumRuntime.asi", &[679_424, 683_520, 715_264])] {
         let at = win.join(name);
-        if ours.contains(name) && std::fs::metadata(&at).is_ok_and(|m| sizes.contains(&m.len())) && std::fs::remove_file(&at).is_err() {
-            return Err("Silverium is still in Silver Palace's folder. In gachamod's Settings, In game, turn off switching skins while the game runs, then uninstall again.".into());
-        }
+        if ours.contains(name) && std::fs::metadata(&at).is_ok_and(|m| sizes.contains(&m.len())) && !gone(&at) { left.push(at.display().to_string()); }
     }
+    if !left.is_empty() { return left; }
     // the runtime's settings, a few lines of text
     if ours.contains("SilveriumPatterns.json") { let _ = std::fs::remove_file(win.join("SilveriumPatterns.json")); }
     let _ = std::fs::remove_file(list);
-    Ok(())
+    left
 }
-/// What gachamod put into the games' folders goes before gachamod does.
-fn take_out_of_the_game() -> Result<(), String> {
-    for d in sys::data_dirs() { take_out_silverium(&d)?; }
+
+/// Files that are still in a game's folder. They never stop an uninstall: `uninstall` asks Windows for permission once, and its last page names what stays.
+pub type Left = Vec<String>;
+
+/// Delete a file. A program the game has loaded can't be deleted, but renamed: no game loads it by that name. As administrator Windows deletes it at the next start.
+fn gone(at: &Path) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT};
+    if std::fs::remove_file(at).is_ok() { return true; }
+    if let Ok(m) = std::fs::metadata(at) { let mut p = m.permissions(); #[allow(clippy::permissions_set_readonly_false)] p.set_readonly(false); let _ = std::fs::set_permissions(at, p); }
+    if std::fs::remove_file(at).is_ok() { return true; }
+    let mut old = at.as_os_str().to_owned();
+    old.push(".gachamod-old");
+    let _ = std::fs::remove_file(&old);
+    if std::fs::rename(at, &old).is_err() { return false; }
+    // SAFETY: the string is NUL-ended and outlives the call; no new name means delete.
+    unsafe { MoveFileExW(sys::wide(&old).as_ptr(), std::ptr::null(), MOVEFILE_DELAY_UNTIL_REBOOT) };
+    true
+}
+
+/// What gachamod put into the games' folders goes with gachamod. What couldn't go comes back.
+fn take_out_of_the_game() -> Left {
+    let mut left = Left::new();
+    for d in sys::data_dirs() { left.extend(take_out_silverium(&d)); }
     // ReShade and OptiScaler (gacha-core ingame_files.rs): what is on its list and still has the size it had
     for d in sys::data_dirs() {
         let list = d.join("in-game-files.json");
@@ -376,49 +396,47 @@ fn take_out_of_the_game() -> Result<(), String> {
         let set = |i: &serde_json::Value| i["settings"] == true;
         let ours: Vec<PathBuf> = items.iter().filter(|i| if set(i) { !items.iter().any(|p| !set(p) && folder(p) == folder(i) && same(p) == Some(false)) } else { same(i) == Some(true) })
             .filter_map(|i| i["path"].as_str().map(PathBuf::from)).filter(|p| may_be(p)).collect();
-        for at in ours {
-            if at.is_file() && std::fs::remove_file(&at).is_err() {
-                return Err("ReShade or OptiScaler is still in a game's folder. Close the game, turn them off in gachamod's Settings, ReShade, then uninstall again.".into());
-            }
-        }
-        let _ = std::fs::remove_file(list);
+        let held: Left = ours.into_iter().filter(|at| at.is_file() && !gone(at)).map(|at| at.display().to_string()).collect();
+        if held.is_empty() { let _ = std::fs::remove_file(list); }
+        left.extend(held);
     }
     // sounds, settings, and mods for Endfield Framework (gacha-core placed.rs): the game's own files come back
     for d in sys::data_dirs() {
-        if !crate::placed::take_out_all(&d).is_empty() { return Err("Some mods are still in a game's folder. Close the game, then uninstall again.".into()); }
+        left.extend(crate::placed::take_out_all(&d));
     }
     // the mod loader in Neverness to Everness (gacha-core paks/sigcheck.rs): the same two files, by name and size
     for d in sys::data_dirs() {
         let note = d.join("nte-loader").join("in-game.txt");
         let Ok(win) = std::fs::read_to_string(&note) else { continue };
+        let had = left.len();
         for (win, (name, size)) in win.lines().map(|l| PathBuf::from(l.trim())).flat_map(|w| [("UniversalSigBypasser.asi", 42_496), ("version.dll", 2_568_424), ("dsound.dll", 2_568_424)].map(|f| (w.clone(), f))) {
             let at = win.join(name);
-            if std::fs::metadata(&at).is_ok_and(|m| m.len() == size) && std::fs::remove_file(&at).is_err() { return Err("The mod loader is still in Neverness to Everness' folder. Close the game, then uninstall again.".into()); }
+            if std::fs::metadata(&at).is_ok_and(|m| m.len() == size) && !gone(&at) { left.push(at.display().to_string()); }
         }
-        let _ = std::fs::remove_file(note);
+        if left.len() == had { let _ = std::fs::remove_file(note); }
     }
     for d in sys::data_dirs() {
-        take_out_anomaly(&d)?;
-        take_out_programs(&d)?;
+        left.extend(take_out_anomaly(&d));
+        left.extend(take_out_programs(&d));
     }
-    Ok(())
+    left
 }
 
 /// Anomaly in Neverness to Everness (gacha-core paks/anomaly.rs): its dwmapi.dll, by size, and the folder beside that which gachamod made.
 /// The note lies where any program can write, so only a folder with a game's exe counts, by its real path.
-fn take_out_anomaly(data: &Path) -> Result<(), String> {
+fn take_out_anomaly(data: &Path) -> Left {
+    let mut left = Left::new();
     let note = data.join("anomaly").join("in-game.txt");
-    let Ok(all) = std::fs::read_to_string(&note) else { return Ok(()) };
+    let Ok(all) = std::fs::read_to_string(&note) else { return left };
     for win in all.lines().map(|l| PathBuf::from(l.trim())).filter(|w| leave::local(w)) {
         let Ok((win, _held)) = gacha_trust::hold_folder(&win) else { continue };
         let (home, entry) = (win.join("Anomaly"), win.join("dwmapi.dll"));
         if !win.ends_with("Binaries/Win64") || !home.join("gachamod.json").is_file() || std::fs::symlink_metadata(&home).map_or(true, |m| !m.is_dir()) { continue; }
-        let held = || Err("Anomaly is still in Neverness to Everness' folder. Close the game, then uninstall again.".to_string());
-        if std::fs::metadata(&entry).is_ok_and(|m| m.len() == 56_832) && std::fs::remove_file(&entry).is_err() { return held(); }
-        if std::fs::remove_dir_all(&home).is_err() { return held(); }
+        if std::fs::metadata(&entry).is_ok_and(|m| m.len() == 56_832) && !gone(&entry) { left.push(entry.display().to_string()); }
+        if std::fs::remove_dir_all(&home).is_err() { left.push(home.display().to_string()); }
     }
-    let _ = std::fs::remove_file(note);
-    Ok(())
+    if left.is_empty() { let _ = std::fs::remove_file(note); }
+    left
 }
 
 /// gachamod's uninstaller in its folder. In a folder shared with a game, an uninstall.exe can be the game's: that one is
@@ -442,41 +460,34 @@ pub fn run_uninstaller(dir: &Path, args: &str) -> Result<Option<i32>, String> {
 
 /// Programs of mods and what loads them (gacha-core paks/code.rs): what gachamod's list beside each game's exe names, by the rule that wrote it
 /// (`code_guard`, the same file).
-fn take_out_programs(data: &Path) -> Result<(), String> {
-    let mut held = 0;
+fn take_out_programs(data: &Path) -> Left {
+    let mut left = Left::new();
     for win in code_guard::places(data).iter().filter(|w| leave::local(w)) {
         let Ok((win, _held)) = gacha_trust::hold_folder(win) else { continue };
-        held += code_guard::clear(&win);
+        if code_guard::clear(&win) > 0 { left.push(win.display().to_string()); }
     }
-    if held > 0 { return Err("Files of your mods are still in a game's folder. Close the game, then uninstall again.".into()); }
-    let _ = std::fs::remove_file(data.join(code_guard::PLACES));
-    Ok(())
+    if left.is_empty() { let _ = std::fs::remove_file(data.join(code_guard::PLACES)); }
+    left
 }
 
 /// Uninstall with NSIS's uninstaller, run in place so this can wait for it, then tidy what it can't (itself and the
 /// folder). With `delete_data`, gachamod's data goes to the Recycle Bin, all but the Mods folders in it, and its registry
 /// choices are removed. With `take_mods`, the mods that are on come out of Silver Palace and Neverness to Everness: checked
 /// before anything else changes, and done once gachamod is gone, which would put them back.
-pub fn uninstall(app: &AppHandle, dir: &Path, delete_data: bool, take_mods: bool) -> Result<(), String> {
+///
+/// Nothing stops it: what one step can't do is tried another way, then left and named (`Uninstalled::left`).
+pub fn uninstall(app: &AppHandle, dir: &Path, delete_data: bool, take_mods: bool) -> Uninstalled {
     let data = sys::data_dirs();
-    let goes = || leave::goes(&data).map_err(|e| format!("Couldn't look into gachamod's data: {e}"));
-    let going = if delete_data { goes()? } else { Vec::new() };
-    if take_mods { leave::can_take_out(&data, &going)?; }
-    take_out_of_the_game()?;
-    if sys::running_in(&dir) { report(app, "close", "Closing gachamod", None, Some(HOLD_CLOSE)); }
+    let going = if delete_data { leave::goes(&data).unwrap_or_default() } else { Vec::new() };
+    // a mod whose own copy wouldn't stay isn't taken out of the game
+    let mods = take_mods && leave::can_take_out(&data, &going).is_ok();
+    take_out_of_the_game();
+    if sys::running_in(dir) { report(app, "close", "Closing gachamod", None, Some(HOLD_CLOSE)); }
     report(app, "remove", "Removing gachamod", None, Some(HOLD_REMOVE));
-    let ran = if uninstaller(dir).is_some() { run_uninstaller(dir, &format!("/S _?={}", dir.display())).map(Some) } else { Ok(None) };
-    // as administrator an uninstaller that doesn't start as the signed-in user isn't tried any other way
-    let ran = if gacha_trust::elevated() { ran.unwrap_or(None) } else { ran.map_err(|e| format!("Couldn't start the uninstaller: {e}"))? };
-    if let Some(code) = ran {
-        match code {
-            Some(0) => {}
-            Some(c) => return Err(if sys::running_in(dir) { "gachamod is open and didn't close. Close it, then try again.".into() } else { format!("The uninstaller stopped with code {c}.") }),
-            None => return Err("The uninstaller stopped.".into()),
-        }
-    } else {
-        // no uninstaller that can run: take out what the installer put in
-        if sys::running_in(dir) { return Err("gachamod is open. Close it, then try again.".into()); }
+    let ran = if uninstaller(dir).is_some() { run_uninstaller(dir, &format!("/S _?={}", dir.display())).unwrap_or(None) } else { None };
+    if ran != Some(0) {
+        // no uninstaller that can run, or it stopped: take out what the installer put in
+        sys::close_app(dir);
         files::clear(dir, &[sys::APP_EXE, "gachamod-cli.exe", "quickstart.ico"]);
         // the folder on the player's PATH when Settings put it there, for the command line
         let _ = gachamod_cli::path::set(dir, false);
@@ -486,19 +497,44 @@ pub fn uninstall(app: &AppHandle, dir: &Path, delete_data: bool, take_mods: bool
     files::clear(dir, &["uninstall.exe", "setup.exe"]);
     // not while gachamod could still read it
     leave::leave_note(&data);
-    if take_mods {
-        report(app, "mods", "Taking the mods out of the games", None, None);
-        leave::take_out(&data, &going)?;
+    if mods { report(app, "mods", "Taking the mods out of the games", None, None); }
+    // once gachamod is gone, which would put them back
+    let mut left = out_of_the_games(&data, &going, mods);
+    if !left.is_empty() && !gacha_trust::elevated() {
+        // a game in Program Files: only an administrator may delete there. Windows asks once, and No is fine too
+        let args = format!("--take-out{}{}", if mods { " --with-mods" } else { "" }, if delete_data { " --with-data" } else { "" });
+        if sys::run_as_admin(&args) { left = out_of_the_games(&data, &going, mods); }
     }
+    let mods = mods && left.is_empty();
+    if files::ours(&dir.join(sys::APP_EXE)) { left.push(dir.join(sys::APP_EXE).display().to_string()); }
+    let mut gone = false;
     if delete_data {
         report(app, "data", "Moving gachamod's data to the Recycle Bin", None, Some(HOLD_DATA));
-        sys::recycle(&goes()?)?;
+        gone = !going.is_empty() && sys::recycle(&going.iter().filter(|p| p.exists()).cloned().collect::<Vec<_>>()).is_ok();
+        if !gone { left.extend(going.iter().filter(|p| p.exists()).map(|p| p.display().to_string())); }
         sys::forget_prefs();
         // the programs gachamod noted as its own, when it ran as administrator (gacha-core paks/code/known.rs). They are for a library that stays
         let _ = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE).delete_subkey_all(r"SOFTWARE\gachamod\Programs");
     }
     report(app, "done", "Done", Some(1.0), None);
-    Ok(())
+    Uninstalled { left, mods, data: gone }
+}
+
+/// How an uninstall ended: files that are still there, whether the mods came out of the games, and whether the data went.
+#[derive(serde::Serialize)]
+pub struct Uninstalled { pub left: Left, pub mods: bool, pub data: bool }
+
+fn out_of_the_games(data: &[PathBuf], going: &[PathBuf], mods: bool) -> Left {
+    let mut left = take_out_of_the_game();
+    if mods { if let Err(e) = leave::take_out(data, going) { left.push(e); } }
+    left
+}
+
+/// `--take-out`: the part of `uninstall` that needs an administrator, in a setup without a window. How many files stay.
+pub fn take_out_as_admin(mods: bool, delete_data: bool) -> i32 {
+    let data = sys::data_dirs();
+    let going = if delete_data { leave::goes(&data).unwrap_or_default() } else { Vec::new() };
+    out_of_the_games(&data, &going, mods && leave::can_take_out(&data, &going).is_ok()).len() as i32
 }
 
 #[cfg(test)]

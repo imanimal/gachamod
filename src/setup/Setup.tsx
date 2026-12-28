@@ -26,7 +26,7 @@ type View =
   | { k: "start" }
   | { k: "uninstall" }
   | { k: "work"; job: Job }
-  | { k: "done"; job: Job; dir?: string; dataGone?: boolean; modsOut?: boolean; version?: string; word?: Word }
+  | { k: "done"; job: Job; dir?: string; dataGone?: boolean; modsOut?: boolean; left?: string[]; version?: string; word?: Word }
   | { k: "error"; job: Job; message: string };
 
 const JOB_TITLE: Record<Job, string> = { install: t("Installing gachamod"), update: t("Updating gachamod"), apply: t("Updating gachamod"), repair: t("Repairing gachamod"), uninstall: t("Uninstalling gachamod") };
@@ -174,17 +174,17 @@ export function Setup() {
     if (!info) return;
     setView({ k: "work", job }); setStep(null); setDone([]); setSince(Date.now()); setOpen(false);
     try {
-      let out: string | undefined;
+      let out: string | undefined, gone: Awaited<ReturnType<typeof api.uninstall>>;
       const online = fromGitHub(job, info);
       if (job === "apply") out = await api.apply();
       else if (online) out = await api.update();
       else if (job === "install" || job === "update") out = await api.install({ dir, desktop, quickstart, admin, games: job === "install" ? games : [] });
       else if (job === "repair") out = await api.repair();
-      else await api.uninstall(deleteData, takeMods);
+      else gone = await api.uninstall(deleteData, takeMods);
       if (job !== "uninstall") await keepLang();
       const offer = job === "update" ? updateOffer(info, latest) : null;
       const version = job === "apply" ? info.apply?.version ?? undefined : offer?.version || undefined;
-      setView({ k: "done", job, dir: out || info.installed?.dir, dataGone: job === "uninstall" && deleteData, modsOut: job === "uninstall" && takeMods, version, word: offer?.word });
+      setView({ k: "done", job, dir: out || info.installed?.dir, dataGone: job === "uninstall" && (gone?.data ?? deleteData), modsOut: job === "uninstall" && (gone?.mods ?? takeMods), left: gone?.left, version, word: offer?.word });
       if (opensAfter(job, info, openAfter)) {
         // a quiet update has src-setup open it (main.rs apply). When it won't open, setup stays and says why
         if (!(job === "apply" && info.apply?.quiet) && !(await api.openApp(out).then(() => true, (e) => { toast(String(e), true); return false; }))) return;
@@ -625,6 +625,7 @@ function Done({ view, info, opening, background, close }: { view: Extract<View, 
       <Panel>
         <Hero title={t("gachamod is uninstalled")} icon="check" sub={view.modsOut ? t("The mods that were on are out of {games}.", { games: gamesText(info, info.inGames) }) : t("Your mods are still in their game folders.")} />
         <OwnMods info={info} />
+        {!!view.left?.length && <p className="setup-p">{t("Windows kept these files. You can delete them yourself:")}{view.left.map((f) => <span key={f} style={{ display: "block", userSelect: "text", wordBreak: "break-all" }}>{f}</span>)}</p>}
         {view.dataGone && <p className="setup-p">{t("gachamod's data is in the Recycle Bin if you want it back.")}</p>}
         <div className="setup-actions">
           <Button variant="primary" autoFocus onClick={close}>{t("Close")}</Button>

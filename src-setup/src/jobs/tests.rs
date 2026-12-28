@@ -171,7 +171,7 @@ fn silverium_leaves_the_game() {
             fs::File::create(win.join("winmm.dll")).unwrap().set_len(7_920_488).unwrap();
             fs::copy(&b, win.join("SilveriumRuntime.asi")).unwrap();
             fs::write(win.join("SilveriumPatterns.json"), "{}").unwrap();
-            take_out_silverium(&data).unwrap();
+            assert!(take_out_silverium(&data).is_empty());
             assert!(!win.join("winmm.dll").exists() && !win.join("SilveriumMods/gachamod-silverium.json").exists());
             for f in ["SilveriumRuntime.asi", "SilveriumPatterns.json"] { assert_eq!(win.join(f).exists(), stays, "{f} {}", b.display()); }
         }
@@ -191,12 +191,12 @@ fn anomaly_leaves_the_game_and_nothing_else_does() {
     }
     fs::create_dir_all(data.join("anomaly")).unwrap();
     fs::write(data.join("anomaly/in-game.txt"), [&win, &other, &d.path().join(r"Two\Binaries\Win64"), &d.path().join("gone")].map(|p| p.to_string_lossy().into_owned()).join("\n")).unwrap();
-    take_out_anomaly(&data).unwrap();
+    assert!(take_out_anomaly(&data).is_empty());
     assert!(!win.join("Anomaly").exists() && !win.join("dwmapi.dll").exists() && win.join("HTGame.exe").is_file());
     assert!(other.join("Anomaly").is_dir() && other.join("dwmapi.dll").is_file(), "not a game's folder");
     assert!(d.path().join(r"Two\Binaries\Win64\Anomaly").is_dir(), "the player's own");
     assert!(!data.join("anomaly/in-game.txt").exists());
-    take_out_anomaly(&data).unwrap();
+    assert!(take_out_anomaly(&data).is_empty());
 }
 
 #[test]
@@ -217,12 +217,12 @@ fn programs_of_mods_leave_the_game_and_nothing_else_does() {
     fs::write(win.join("ue4ss/Mods/Clock/settings.txt"), "mine").unwrap();
     fs::write(win.join("Gone.asi"), "somebody else's").unwrap();
     fs::write(data.join(g::PLACES), format!("{}\n{}", win.display(), d.path().join("Documents").display())).unwrap();
-    take_out_programs(&data).unwrap();
+    assert!(take_out_programs(&data).is_empty());
     let mut left: Vec<String> = walkdir_names(&win);
     left.sort();
     assert_eq!(left, ["Gone.asi", "HTGame-Win64-Shipping.exe", "Hand.asi", "dwmapi.dll", "ue4ss/Mods/Theirs/enabled.txt"]);
     assert!(!data.join(g::PLACES).exists());
-    take_out_programs(&data).unwrap();
+    assert!(take_out_programs(&data).is_empty());
 }
 fn walkdir_names(root: &Path) -> Vec<String> {
     fn into(d: &Path, root: &Path, out: &mut Vec<String>) {
@@ -231,4 +231,21 @@ fn walkdir_names(root: &Path) -> Vec<String> {
     let mut out = Vec::new();
     into(root, root, &mut out);
     out
+}
+
+/// The owner's uninstall stopped at a game in Program Files (2026-12-27): a file that can't go is named, the others go, and a second try takes the rest.
+#[test]
+fn a_held_file_never_stops_an_uninstall() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let (data, win) = (tmp.path().join("data"), tmp.path().join("Win64"));
+    for d in [data.join("silverium"), win.join("SilveriumMods")] { std::fs::create_dir_all(d).unwrap(); }
+    std::fs::write(data.join("silverium/in-game.txt"), win.display().to_string()).unwrap();
+    std::fs::write(win.join("SilveriumMods/gachamod-silverium.json"), r#"{"files":["winmm.dll","SilveriumRuntime.asi"]}"#).unwrap();
+    for (n, size) in [("winmm.dll", 7_920_488), ("SilveriumRuntime.asi", 683_520)] { std::fs::File::create(win.join(n)).unwrap().set_len(size).unwrap(); }
+    let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(win.join("winmm.dll")).unwrap();
+    assert_eq!(take_out_silverium(&data), [win.join("winmm.dll").display().to_string()]);
+    assert!(!win.join("SilveriumRuntime.asi").exists() && win.join("SilveriumMods/gachamod-silverium.json").exists());
+    drop(held);
+    assert!(take_out_silverium(&data).is_empty() && !win.join("winmm.dll").exists());
 }
