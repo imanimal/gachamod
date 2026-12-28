@@ -389,8 +389,8 @@ Open the ? in the title bar, then Testing (also in the command palette, and `tes
 4. Sandboxes made before: Open starts a copy in one again with what was done in it.
 5. Checklist: every hand test for this release, grouped by area, with Pass, Fail, Skip and a note. Results are kept in
    `<data>\testing\checks.json` of the real copy, and a sandbox copy started from the page ticks the same list.
-6. Copy report for Claude: one block with the results, notes, this PC's setup and the newest reports, saved in
-   `reports` too. Paste it to Claude with the fix list.
+6. Copy the report: one block with the results, notes, this PC's setup and the newest reports, saved in
+   `reports` too. Paste it to your chatbot with the fix list.
 
 ### For agents: scripts/sandbox.mjs
 

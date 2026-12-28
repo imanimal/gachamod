@@ -255,7 +255,7 @@ goes in first (`QueueRequest::main`), and one that waits for a mod of another pa
 (`QueueItem::waited_for`).
 
 Silver Palace and Neverness to Everness load `.pak` sets (paks.rs) and programs and scripts, `.asi`, `.dll`, `.lua` (paks/code.rs;
-claude-docs/program-mods.md has which mods there are and what each needs). An archive with one of those comes into shape at the install:
+program-mods.md in the private notes has which mods there are and what each needs). An archive with one of those comes into shape at the install:
 what belongs beside the game's exe goes into a folder `Win64` of the mod, and a loader that came along is left out. The same program in
 several folders are versions: parts of one mod, one of them on. Such a mod shows "Program" in Mods. The first one that is on brings one
 question per game (`library/CodeAsk.tsx`): gachamod sets up the loader they need, Ultimate ASI Loader and for scripts UE4SS, by hash. After that
@@ -1740,7 +1740,7 @@ UI:
   its quick switch. The first start shows the switch.
 - `screens/settings/*` and what is left in `screens/tools/` (fixers, the Genshin guide): owned by SETTINGS/AI now,
   see "Settings, Tools and the AI helper" below.
-- First start (`screens/first/`, claude-docs/first-start.md): a page of its own over the whole window, not a dialog. It
+- First start (`screens/first/`, first-start.md in the private notes): a page of its own over the whole window, not a dialog. It
   shows when "onboarded" isn't "1" and gachamod knows no mods yet (`mods` in the database), so nobody who used it before
   gets it. Settings, About opens it again.
   - One question and one big button. The games found on this PC are tiles, all ticked; what gachamod setup handed over

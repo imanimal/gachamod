@@ -65,7 +65,7 @@ there's still no MOD circle, skip them. Off-topic posts in a game's general circ
    card where its `[图：...]` marker is and delete the marker. Topic: the one the page names. 附件: the mirror
    if you made one, free.
 5. Replies come in Chinese. A translator is enough; point bug reports at 帮助 > 发送反馈 in the app, which reaches
-   you in a form Claude reads.
+   you in a form a chatbot can read.
 6. New version: edit the same post (title, download line), never a new one.
 
 ## Sources

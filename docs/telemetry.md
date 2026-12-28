@@ -105,7 +105,7 @@ writes them:
 - `crash`: a Rust panic, a run that ended without quitting, or a rendering problem (`extra.crashKind`). Written from
   the panic hook, so it has no `steps`, `settings` or `library`.
 - `ui-error`: the window's code failed (a screen's error, an unhandled error).
-- `testing`: the Testing page's Copy report for Claude, with the checklist in `extra.checklist`.
+- `testing`: the Testing page's Copy the report, with the checklist in `extra.checklist`.
 
 | Field | What it holds |
 | --- | --- |

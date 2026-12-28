@@ -101,7 +101,7 @@ the game has the card. One that isn't there is left out, on the page and in the 
   it in `data/fixes/gi.json` had no `trigger_hash`, so `fixes.rs` skipped it and no mod was ever offered that fixer. Take the
   sentence out (`fixer` in `GAMES.gi`) if that isn't in the released app.
 - Silver Palace: that mods show up in the game without a loader, and that F7 works through Silverium, has only been checked
-  without the game (`claude-docs/silver-palace.md`). NTE: the same for gachamod's mod loader (`claude-docs/neverness.md`).
+  without the game (`silver-palace.md` in the private notes). NTE: the same for gachamod's mod loader (`neverness.md` in the private notes).
 - Endfield: nobody has seen a fix from the data work in the game, and the page says so. Change `fixNew` once somebody has.
 - After a game update: raise `fix` in `GAMES` when the data grew. `build.mjs` says when the two differ.
 - F7 is on by default in every XXMI game (live.rs `on_start`). In Silver Palace and Neverness gachamod asks the first time.

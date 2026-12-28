@@ -63,7 +63,7 @@ export const CHECKS: Check[] = [
   { id: "rep-form", area: A.reports, from: "testing", text: "Help > Send feedback: only the text box, Add a screenshot (and Ctrl+V of a Win+Shift+S picture), one line listing what else goes, Send. It arrives in PostHog with the whole report." },
   { id: "rep-file", area: A.reports, from: "testing", text: "After sending feedback, a crash or an error screen, %APPDATA%\\app.gachamod.desktop\\reports has a new JSON file (and .jpg for a screenshot). node scripts/reports.mjs prints it." },
   { id: "rep-posthog", area: A.reports, from: "testing", text: "With GACHAMOD_POSTHOG_READ_KEY in %USERPROFILE%\\.tauri\\gachamod.env: node scripts/reports.mjs --posthog prints the feedback sent from the app in the same shape." },
-  { id: "rep-claude", area: A.reports, from: "testing", text: "Testing > Copy report for Claude copies one block (checklist, notes, environment, newest reports) and saves it to reports." },
+  { id: "rep-copy", area: A.reports, from: "testing", text: "Testing > Copy the report copies one block (checklist, notes, environment, newest reports) and saves it to reports." },
 
   // ── this pass: other roles (from work/build/<key>/handoff.md, "Hand tests") ──
   { id: "skins-look", area: A.skins, from: "library", text: "Outfit tabs in New Eridu, dark and light scheme, on a character with outfits (Belle, Wise, Aria): they look like the theme's other bars (All / On / Off above them), the orange fills the bar to its round ends, and names, pictures and numbers line up." },

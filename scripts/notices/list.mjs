@@ -1,6 +1,6 @@
 // What scripts/notices.mjs can't read from package.json and Cargo.lock: data, fonts, icons, the translator, and the
 // tools gachamod downloads for the player. Kept by hand: every licence here was read where its maker published it.
-// `text` is a file in this folder. `ask`: nobody gave a clear yes yet (claude-docs/licences.md).
+// `text` is a file in this folder. `ask`: nobody gave a clear yes yet (licences.md in the private notes).
 
 const github = (repo) => `https://github.com/${repo}`;
 

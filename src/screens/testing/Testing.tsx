@@ -1,7 +1,7 @@
 // The Testing page (Help > Testing, the command palette, the console's `testing`): start a sandbox copy of gachamod
 // as a new player, as someone moving from another manager, or with a copy of a real folder (gacha-core sandbox.rs);
 // the release checklist (checks.ts) with Pass, Fail, Skip and a note each, kept between starts;
-// and Copy report for Claude. Also the bar a sandbox copy shows along the bottom of the window. Barebones on purpose:
+// and Copy the report. Also the bar a sandbox copy shows along the bottom of the window. Barebones on purpose:
 // it's for the owner's last round of hand tests. Owner: SYSTEM area (testing).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -105,7 +105,7 @@ function TestingDialog({ sandboxed, onClose }: { sandboxed: SandboxInfo | null; 
         title={t("Every report gachamod wrote: feedback, crashes, errors and these checklists")}>{t("Open reports folder")}</Button>
       <Button variant="ghost" onClick={onClose}>{t("Close")}</Button>
       <Button variant="primary" icon="copy" busy={copying} disabled={!saved} onClick={() => void copy()} data-t="testing-copy"
-        title={t("Copies the checklist, your notes, this PC's setup and the newest reports as one block to paste to Claude, and saves it")}>{t("Copy report for Claude")}</Button>
+        title={t("Copies the checklist, your notes, this PC's setup and the newest reports as one block, and saves it")}>{t("Copy the report")}</Button>
     </>}>
       {sandboxed && <p className="testing-here">{t("This is a sandbox copy. The copy's data is in {folder}", { folder: sandboxed.data })}</p>}
       <Sandboxes managers={managers} />
@@ -266,7 +266,7 @@ async function copyText(text: string) {
   if (!ok) throw new Error(t("Couldn't copy to the clipboard"));
 }
 
-/** The block for Claude:the checklist's results and notes, this PC's setup and the newest reports, also saved as a
+/** The block for a chatbot: the checklist's results and notes, this PC's setup and the newest reports, also saved as a
  *  "testing" report (its file holds the logs and steps too). */
 async function reportForClaude(all: Check[], saved: Saved, sb: SandboxInfo | null): Promise<string> {
   const rows = all.map((c) => ({ id: c.id, area: c.area, check: c.text, from: c.from, result: saved.results[c.id]?.r ?? "left", note: saved.results[c.id]?.note?.trim() || undefined }));

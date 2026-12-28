@@ -1,5 +1,5 @@
 //! Program mods: mods of the Unreal games that bring a program (`.asi`, `.dll`) or a script (`.lua`) the game runs, alone or beside
-//! `.pak` sets. Owner: LIBRARY area. Which there are, what loads them and what was decided: claude-docs/program-mods.md.
+//! `.pak` sets. Owner: LIBRARY area. Which there are, what loads them and what was decided: program-mods.md in the private notes.
 //!
 //! - In the library such a mod keeps what goes beside the game's exe in a folder `Win64`, laid out as it is there (`shape`, at the
 //!   install). Turning parts, profiles, trash and updates then work as for every other mod.
@@ -536,7 +536,7 @@ pub(crate) fn fix_of(kind: &str) -> Option<crate::ini::ProblemFix> {
 
 /// UE4SS (MIT, github.com/UE4SS-RE/RE-UE4SS): the scripts on GameBanana are made for it. Its packed release is kept as it came and checked by
 /// hash before every use, so what goes into a game is always what its authors released. New version: change these three lines, run
-/// the ignored test `the_real_loaders_go_in`, and read claude-docs/program-mods.md.
+/// the ignored test `the_real_loaders_go_in`, and read program-mods.md in the private notes.
 const UE4SS_URL: &str = "https://github.com/UE4SS-RE/RE-UE4SS/releases/download/v4.0.0/UE4SS_v4.0.0.zip";
 const UE4SS_SHA: &str = "251ad0d1381a241750e036f5918cbf2b5d7ec58ebc608cb2dd09d459d0c81e45";
 const UE4SS_LEN: u64 = 8_758_673;

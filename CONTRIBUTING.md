@@ -1,7 +1,7 @@
 # Working on gachamod
 
 This file is for a coding assistant that someone has pointed at this repo to fix a bug or make a change. If that's
-you, read this first, then `CLAUDE.md` for the working rules.
+you, read this first.
 
 ## Before changing anything
 
@@ -77,7 +77,7 @@ installer's window from source while `npm run dev` runs. The `.gmod` file format
 - Any text a player reads goes through `t()` with a plain string literal (`docs/i18n.md`). A new message from Rust
   gets its pattern in `src/lib/i18n/backend.ts`. Leave the translation files alone unless you're fixing a
   translation.
-- Follow the product and writing rules in `CLAUDE.md`: plain sentence-case text, no em dashes, every action works
+- Follow the product and writing rules: plain sentence-case text, no em dashes, every action works
   with mouse, keyboard and controller, and a player's files are never deleted outright (removed mods go to the
   app's trash).
 - No personal names, email addresses or `C:\Users\<name>` paths in code, tests or commit text. Use `%APPDATA%`,

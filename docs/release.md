@@ -2,7 +2,7 @@
 
 The steps in order, from a finished branch to every GameBanana page and Caimogu. Commands run from the repo root in
 PowerShell. `scripts/release.mjs` and `scripts/build-installer.mjs` do the building and publishing; read their top
-comments for every flag. The first public release with the GameBanana pages, done by Claude after one message:
+comments for every flag. The first public release with the GameBanana pages:
 `docs/gamebanana/UPLOAD.md`.
 
 ## 1. Once per PC
@@ -26,7 +26,7 @@ comments for every flag. The first public release with the GameBanana pages, don
 
 1. Every check passes: `cargo check`, `cargo test -p gacha-core`, `npx tsc --noEmit`, `npm test`. After a change to
    packages, crates, fonts or fix data also `node scripts/notices.mjs`, which writes `THIRD-PARTY-NOTICES.md` (the
-   release stops when that file is out of date). Data nobody gave a yes for: `claude-docs/licences.md`.
+   release stops when that file is out of date). Data nobody gave a yes for: `licences.md` in the private notes.
 2. Languages: `node scripts/i18n.mjs` shows 100% for every language, nothing missing.
 3. The Linux workflow runs on every push (`gh run list -R imanimal/gachamod --limit 5`). Windows releases don't wait for
    it, but know why it's red. alpha 4 (run 51493330081) failed three core tests, all of them the tests' own doing: files
