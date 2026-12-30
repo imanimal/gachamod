@@ -2876,6 +2876,26 @@ hash = {hash}
         // nobody calls this one, so nothing says it is a library
         let alone = place(&db, &data, "zzz", &lib_staging(&data, &[("Hud/hud.ini", "namespace = MyHud\n[CommandListDraw]\nx = 1\n[Present]\nrun = CommandListDraw\n")]), &InstallMeta { name: Some("Hud".into()), ..Default::default() }, &[]).unwrap().installed.remove(0);
         assert_eq!((alone.name.as_str(), alone.library), ("Hud", None));
+        // "global\\" is no library's name by itself
+        let uid = place(&db, &data, "zzz", &lib_staging(&data, &[("Uid/uid.ini", "namespace = global\\UidOff\n[Present]\nx = 1\n")]), &InstallMeta { name: Some("No UID".into()), ..Default::default() }, &[]).unwrap().installed.remove(0);
+        assert_eq!((uid.name.as_str(), uid.library), ("No UID", None));
+    }
+
+    /// Endfield's skins draw in a callback, merged ones in the command lists of another ini. One that shares its namespace with a mod that
+    /// calls into it was taken for a library of that mod's.
+    #[test]
+    fn a_skin_whose_drawing_isnt_seen_stays_a_skin() {
+        let t = Tmp::new("libcallback");
+        let data = t.0.join("data");
+        let (db, _) = loader_db(&t.0);
+        let add = |file: &str, text: &str, name: &str| place(&db, &data, "zzz", &lib_staging(&data, &[(file, text)]), &InstallMeta { name: Some(name.into()), character: Some("Ellen Joe".into()), ..Default::default() }, &[]).unwrap().installed.remove(0);
+        add("Wardrobe/w.ini", "[TextureOverrideW]\nhash = 22223333\nib = ResourceW\nif $\\Cape\\on == 1\ndrawindexed = auto\nendif\n", "Wardrobe");
+        const CAPE: &str = "namespace = Cape\n[Constants]\nglobal $on = 1\n[TextureOverrideBody]\nhash = 11112222\nCommandList\\EFMIv1\\Callback_Component_DrawCustom = ref CommandList_Draw\n[CommandList_Draw]\ndrawindexed = 3, 0, 0\n";
+        let cape = add("Cape/cape.ini", &format!("{CAPE}[ResourceIB]\nfilename = Meshes/Index.buf\n[ResourcePosition]\nfilename = Meshes/Position.buf\n"), "Cape 2.0");
+        assert_eq!((cape.name.as_str(), cape.character.as_deref(), cape.library), ("Cape 2.0", Some("Ellen Joe"), None));
+        // without meshes it is what the other mod calls, and nothing else
+        let bare = add("CapeFx/fx.ini", "namespace = Cape\n[Constants]\nglobal $on = 1\n", "Cape FX");
+        assert_eq!(bare.library.as_deref(), Some("Cape"));
     }
 
     #[test]

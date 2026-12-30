@@ -248,6 +248,9 @@ pub struct QuickFacts {
     /// The hashes it only gives another texture.
     #[serde(skip)]
     pub swaps: Vec<String>,
+    /// The mesh files (.ib, .vb, .buf) its inis load. A skin has two or more for each thing it draws.
+    #[serde(skip)]
+    pub meshes: u32,
     /// A hash fix of gachamod's is in it (fixes.rs).
     #[serde(skip)]
     pub fixed: bool,
@@ -268,21 +271,23 @@ pub struct QuickFacts {
 }
 
 impl QuickFacts {
-    /// The namespace this is a library for other mods under, when it is one: it declares one that is `used`, and it draws no
-    /// mesh and swaps no texture itself. (A skin that brings its own copy of RabbitFX draws.) Held against 32,848 real files:
-    /// every one this picks holds RabbitFX, TexFX, a health bar or the like.
+    /// The namespace this is a library for other mods under, when it is one: it declares one that is `used`, or a library's by name, and it
+    /// draws no mesh and swaps no texture itself. (A skin that brings its own copy of RabbitFX draws.) Some skins draw in a way `draws`
+    /// doesn't see (Endfield's callbacks, a command list in another ini): those are known by the meshes they load. One is no skin: a
+    /// library draws its text on it.
     pub(crate) fn library(&self, used: impl Fn(&str) -> bool) -> Option<&str> {
-        if self.paks || !self.draws.is_empty() || !self.swaps.is_empty() { return None; }
-        let mine = |known: bool| self.spaces.iter().filter(|s| { let n = norm_ns(s); known_library(&n) == known && (known || used(&n)) }).min_by_key(|s| s.len());
+        if self.paks || !self.draws.is_empty() || !self.swaps.is_empty() || self.meshes > 1 { return None; }
+        // the name alone is enough for the well known ones. "global\\" is any author's, a mod that hides the UID too
+        let by_name = |n: &str| LIBS.contains(&n.rsplit('\\').next().unwrap_or(n));
+        let mine = |known: bool| self.spaces.iter().filter(|s| { let n = norm_ns(s); by_name(&n) == known && (known || used(&n)) && !loaders_own(&n) }).min_by_key(|s| s.len());
         mine(true).or_else(|| mine(false)).map(String::as_str)
     }
 }
 
+const LIBS: [&str; 7] = ["orfix", "rabbitfx", "slotfix", "healthbar", "texfx", "offsetfix", "skinfix"];
+
 /// A namespace (`norm_ns`) that is a library's, whoever uses it.
-pub(crate) fn known_library(ns: &str) -> bool {
-    const LIBS: [&str; 8] = ["orfix", "rabbitfx", "slotfix", "healthbar", "texfx", "global\\", "offsetfix", "skinfix"];
-    LIBS.iter().any(|x| ns.contains(x))
-}
+pub(crate) fn known_library(ns: &str) -> bool { ns.contains("global\\") || LIBS.iter().any(|x| ns.contains(x)) }
 
 /// A namespace (`norm_ns`) of the mod loader itself: "zzmi", "wwmiv1", "gimi\x".
 fn loaders_own(ns: &str) -> bool {
@@ -367,7 +372,7 @@ fn is_override(lower: &str) -> bool { lower.starts_with("textureoverride") || lo
 
 /// The cheap part of one ini that the scan needs. `hashes` is (section, hash, does something, the part it takes).
 #[derive(Debug, Default)]
-struct IniFacts { has_keys: bool, hashes: Vec<(String, String, bool, Span)>, namespace: Option<String>, calls: Vec<String>, draws: Vec<(String, String)>, swaps: Vec<String>, fixed: bool }
+struct IniFacts { has_keys: bool, hashes: Vec<(String, String, bool, Span)>, namespace: Option<String>, calls: Vec<String>, draws: Vec<(String, String)>, swaps: Vec<String>, meshes: u32, fixed: bool }
 
 /// An override that only names a hash (and how it matches) changes nothing in game. Some mods carry a block of them
 /// for other characters, which would otherwise look like conflicts with every mod that has the same block.
@@ -399,6 +404,7 @@ fn facts_of(ini: &Ini) -> IniFacts {
     let lists: HashMap<&str, &Sec> = ini.sections.iter().filter(|s| s.lower.starts_with("commandlist")).map(|s| (s.lower.as_str(), s)).collect();
     for s in &ini.sections {
         if s.lower.starts_with("key") && s.first("key").is_some_and(|k| !k.is_empty()) { f.has_keys = true; }
+        if s.lower.starts_with("resource") && s.first("filename").is_some_and(|n| [".ib", ".vb", ".buf"].iter().any(|x| n.trim().to_ascii_lowercase().ends_with(x))) { f.meshes += 1; }
         if is_override(&s.lower) {
             let live = does_something(s);
             // one that isn't a plain number ("> 100") can take any
@@ -560,7 +566,7 @@ pub(crate) fn quick_facts_in(here: &Listing) -> QuickFacts {
 fn add_up(inis: impl Iterator<Item = Option<Arc<IniFacts>>>) -> QuickFacts {
     let (mut hashes, mut active) = (BTreeSet::new(), BTreeSet::new());
     let (mut draws, mut swaps) = (BTreeSet::new(), BTreeSet::new());
-    let (mut ini_count, mut has_keys, mut fixed) = (0, false, false);
+    let (mut ini_count, mut has_keys, mut fixed, mut meshes) = (0, false, false, 0);
     let mut spans = Spans::new();
     let (mut spaces, mut calls) = (BTreeSet::new(), BTreeSet::new());
     for f in inis {
@@ -570,6 +576,7 @@ fn add_up(inis: impl Iterator<Item = Option<Arc<IniFacts>>>) -> QuickFacts {
         calls.extend(f.calls.iter().cloned());
         has_keys |= f.has_keys;
         fixed |= f.fixed;
+        meshes += f.meshes;
         hashes.extend(f.hashes.iter().map(|(_, h, ..)| h.clone()));
         for (_, h, _, span) in f.hashes.iter().filter(|(_, _, live, _)| *live) {
             active.insert(h.clone());
@@ -581,7 +588,7 @@ fn add_up(inis: impl Iterator<Item = Option<Arc<IniFacts>>>) -> QuickFacts {
     for s in &spaces { calls.remove(&norm_ns(s)); }
     QuickFacts {
         ini_count, has_keys, hashes: hashes.into_iter().collect(), active: active.into_iter().collect(), spans,
-        draws: draws.into_iter().collect(), swaps: swaps.into_iter().collect(), fixed, spaces: spaces.into_iter().collect(), calls: calls.into_iter().collect(), ..Default::default()
+        draws: draws.into_iter().collect(), swaps: swaps.into_iter().collect(), meshes, fixed, spaces: spaces.into_iter().collect(), calls: calls.into_iter().collect(), ..Default::default()
     }
 }
 

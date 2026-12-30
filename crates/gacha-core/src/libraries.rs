@@ -27,6 +27,8 @@ const PAGES: &[(&str, &str, u64)] = &[
     ("rabbitfx", "zzz", 531649), ("rabbitfx", "hsr", 608041), ("rabbitfx", "ww", 527815), ("rabbitfx", "ef", 651557),
     // EFMI TTL, for see-through parts
     ("efmittl", "ef", 731292),
+    // it has no page in this game, only copies beside skins, which the search can't find: the newest of them
+    ("katfxmatcap", "ef", 736836),
 ];
 
 /// What each GameBanana file declares when it is a library, once opened.
