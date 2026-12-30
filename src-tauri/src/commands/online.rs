@@ -31,6 +31,23 @@ pub async fn queue_add(window: tauri::Webview, app: tauri::AppHandle, st: State<
     Ok(item)
 }
 
+/// Get the library `name` that a mod calls and that isn't here ("Get KatMatcapFX" on its card in Problems). False when no file on GameBanana
+/// turned out to be it.
+#[tauri::command]
+pub async fn library_get(app: tauri::AppHandle, st: State<'_, AppState>, game: String, id: String, name: String) -> Result<bool> {
+    let (db, g, i) = (st.db.clone(), game.clone(), id.clone());
+    let (m, missing) = tauri::async_runtime::spawn_blocking(move || {
+        let m = gacha_core::library::get(&lk(&db), &g, &i)?;
+        Ok::<_, Error>((m, gacha_core::ini::missing_libraries_shared(&db, &g, &i)?))
+    }).await.map_err(|e| Error::Invalid(e.to_string()))??;
+    // it came in since the last check
+    let Some(ns) = missing.iter().find(|n| gacha_core::libraries::name(n).eq_ignore_ascii_case(&name)) else { return Ok(true) };
+    let w = gacha_core::libraries::Wanted { game: &game, ns, needed_by: &m.name, source: m.source.as_ref(), pressed: true };
+    let coming = crate::runner::fetch_library(&st.http, &st.data_dir, &st.db, &st.queue, &w).await;
+    if coming { done(&app, &st); }
+    Ok(coming)
+}
+
 /// Downloads the player started in the menu over the game: its page does what comes after the install (`background::say`).
 static FROM_MENU: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
 pub fn from_menu(id: u64) -> bool { FROM_MENU.lock().unwrap_or_else(|e| e.into_inner()).contains(&id) }

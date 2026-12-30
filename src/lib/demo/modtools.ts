@@ -972,6 +972,15 @@ export function registerModtoolsDemo() {
     pack_undo: ({ undo }) => demoPackUndo(undo as DemoPackUndo[]),
     pack_stop: () => { stopPack = true; },
     pack_copy: async () => { await demoWait(120); },
+    pack_code_make: async ({ req, copy }) => {
+      await demoWait(200);
+      const p = demoPlan(req as ExportRequest);
+      const code = `GM1-eJy${"Demo0share1code".repeat(8)}`;
+      // the pane a demo runs in may refuse the clipboard
+      if (copy) await navigator.clipboard.writeText(code).catch(() => {});
+      return { code, mods: p.linked, unlinked: p.unlinked, unlinkedNames: p.unlinkedNames.slice(0, 4), profiles: p.profiles };
+    },
+    pack_code_open: async () => { await demoWait(150); return "C:\\Users\\Player\\Downloads\\Ellen skins.gmod"; },
     imm_detect: async (): Promise<ImmInfo> => {
       await demoWait(150);
       return {

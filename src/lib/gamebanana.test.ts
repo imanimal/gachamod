@@ -1,6 +1,6 @@
 // Tests for the GameBanana helpers that don't need a DOM: links, list parsing, update checks.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HQ_PASS, downloadSizes, downloadTotal, otherLooks, bestFile, filesToPick, queueDirectFile, takePickedOf, borrowedRecord, buildRequest, characterList, creatorPages, fileSet, isSourceFile, gbLinkTarget, hasNewerFile, hqScore, hqShape, imageToCover, kindOf, listByCreators, listMods, modPage, nameClose, neededMods, onCharacters, parseGbLink, parseSources, passwordsIn, queueModFile, topMods, updateFile, versionsOf, wordsFirst } from "./gamebanana";
+import { fileTitle, goesInMods, piecesOf, HQ_PASS, downloadSizes, downloadTotal, otherLooks, bestFile, filesToPick, queueDirectFile, takePickedOf, borrowedRecord, buildRequest, characterList, creatorPages, fileSet, isSourceFile, gbLinkTarget, hasNewerFile, hqScore, hqShape, imageToCover, kindOf, listByCreators, listMods, modPage, nameClose, neededMods, onCharacters, parseGbLink, parseSources, passwordsIn, queueModFile, topMods, updateFile, versionsOf, wordsFirst } from "./gamebanana";
 import { queue, type ModEntry, type QueueItem } from "./api";
 import type { GbFile, GbMod } from "./gamebanana";
 
@@ -679,5 +679,38 @@ describe("imageToCover", () => {
     expect(imageToCover({ ...wide, s800: `${base}800-90_a.jpg` }, 1600, 1100)).toBe(`${base}800-90_a.jpg`);
     expect(imageToCover({ full: `${base}b.jpg` }, 300, 200)).toBe(`${base}b.jpg`);
     expect(imageToCover(null, 300, 200)).toBeUndefined();
+  });
+});
+
+describe("a page with its parts in files of their own", () => {
+  const f = (id: number, name: string, more = {}) => ({ id, name, description: "", size: 9_000_000, downloads: 100 - id, added: 1_798_519_290 + id, md5: null, downloadUrl: "", analysis: null, archived: false, ...more }) as GbFile;
+  const page = (id: number, name: string, files: GbFile[]) => ({ id, name, files, images: [], character: null, descriptionHtml: "" }) as unknown as GbMod;
+  const coat = f(1, "01_dracaene_whalegold_maid_v10.zip"), shield = f(2, "02_dracaene_tidepearl_shield_v10.zip");
+  const both = page(9001, "Dracaene | Whale Gold Maid & Tide Pearl Shield", [coat, shield]);
+
+  it("names each file after its own part of the title", () => {
+    expect([coat, shield].map((x) => fileTitle(both, x))).toEqual(["Dracaene | Whale Gold Maid", "Dracaene | Tide Pearl Shield"]);
+    const cane = f(4, "velina_sword_cane.zip");
+    expect(fileTitle(page(1, "Victorian Velina (Org/Thicc + Sword Cane/Hair)", [f(3, "velina_victorian_thicc.zip"), cane]), cane)).toBe("Victorian Velina | Sword Cane");
+  });
+  it("keeps the title of a page for one thing, and says which file it is only beside another", () => {
+    const red = f(1, "ellen_coat_red_v2.zip"), blue = f(2, "ellen_coat_blue_v2_3f0a1.zip"), m = page(2, "Ellen Coat", [red, blue]);
+    expect([fileTitle(m, red), fileTitle(m, blue, true)]).toEqual(["Ellen Coat", "Ellen Coat (blue)"]);
+    expect(fileTitle(page(3, "Ellen Coat", [f(1, "ellen_coat.zip"), f(2, "ellen_coat_v2.zip")]), f(2, "ellen_coat_v2.zip"), true)).toBe("Ellen Coat (ellen_coat_v2)");
+    expect(fileTitle(page(4, "Ellen Coat", [red]), red, true)).toBe("Ellen Coat");
+  });
+  it("offers the parts together, never another version nor a file without a model", async () => {
+    const inside: Record<number, unknown> = { 1: { Mesh: ["Body.ib", "BodyPosition.buf"], Textures: ["Silk.dds"], "0": "coat.ini" }, 2: { Mesh: ["Clover.ib", "Pos.buf"], "0": "shield.ini" },
+      3: { Mesh: ["Body.ib", "BodyPosition.buf"], Textures: ["Red.dds"] }, 5: ["fix.ini"] };
+    vi.stubGlobal("fetch", async (url: string) => ({ ok: true, status: 200, json: async () => ({ _aArchiveFileTree: inside[Number(url.split("/").pop())] }) }));
+    const red = f(3, "maid_red.zip"), ini = f(5, "ini_only.zip");
+    expect((await piecesOf("zzz", page(9002, "Maid", [coat, shield, red, ini]), coat)).map((x) => x.id)).toEqual([2]);
+    vi.unstubAllGlobals();
+  });
+  it("sends a tool's file to Mods when the loader is what reads it", () => {
+    const is = (...n: string[]) => goesInMods(new Set(n));
+    expect(is("katjiggerphysic.ini", "katjiggerphysic.hlsl", "gen_buf.py", "readme.md")).toBe(true);
+    expect(is("nooutline.ini")).toBe(true);
+    expect([is("fix.py"), is("d3dx.ini", "d3d11.dll"), is("mod.ini", "fixer.exe"), is("template.ini", "blender.py"), is("desktop.ini"), goesInMods(null)]).toEqual([false, false, false, false, false, false]);
   });
 });

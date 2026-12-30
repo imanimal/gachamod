@@ -8,6 +8,7 @@
 import { useSyncExternalStore } from "react";
 import { dev, errorText, queue, type GameId, type GameState } from "./api";
 import { allGames, currentGame, reloadKeyOf, useGames } from "./store";
+import { letterOf } from "../screens/modtools/keyNames";
 import { loadInstallsPref, pref, reloadShortcutPref } from "./prefs";
 import { registerCommands } from "./search";
 import { english, t } from "./i18n";
@@ -157,12 +158,10 @@ const NAMED: Record<string, string> = {
 /** A key press as a combo ("Ctrl+Alt+R", "F10"), in the format HotkeyField saves. Null for a key no shortcut uses. */
 function comboOf(e: KeyboardEvent): string | null {
   let m: RegExpMatchArray | null;
-  let key: string | null = null;
-  if ((m = e.code.match(/^Key([A-Z])$/))) key = m[1]!;
-  else if ((m = e.code.match(/^Digit(\d)$/))) key = m[1]!;
+  let key = letterOf(e);
+  if (!key && (m = e.code.match(/^Digit(\d)$/))) key = m[1]!;
   else if ((m = e.code.match(/^Numpad(\d)$/))) key = `Num${m[1]}`;
-  else if (/^F([1-9]|1\d|2[0-4])$/.test(e.code)) key = e.code;
-  else key = NAMED[e.code] ?? null;
+  else if (!key) key = /^F([1-9]|1\d|2[0-4])$/.test(e.code) ? e.code : NAMED[e.code] ?? null;
   if (!key) return null;
   return [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Win", key].filter(Boolean).join("+");
 }

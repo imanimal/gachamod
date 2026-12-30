@@ -17,7 +17,7 @@ import { isOwned, toggleOwned } from "../characters/owned";
 import { characterNames, isCharHidden, rosterViewPref, setCharHidden } from "../characters/roster";
 import {
   cachedProfiles, checkForUpdates, combineMods, exportMods, fixForUpdate, runGameFixer, getUpdates, keysOnlyOnScreen, openDetails,
-  noAutoFixTip, openFolder, openModPage, openOnGb, previewFromGb, resetPreview, setFavourite, setInProfile, setNoAutoFix, setOn, setOutfit, setParent, showOutfitMods, trashMods, updateDue,
+  noAutoFixTip, openCharacterFolder, openFolder, openModPage, openOnGb, previewFromGb, resetPreview, setFavourite, setInProfile, setNoAutoFix, setOn, setOutfit, setParent, showOutfitMods, trashMods, updateDue,
   warmProfiles,
 } from "./actions";
 import { queuedNow } from "../browse/cardQueue";
@@ -33,6 +33,7 @@ import { dismissToast, retoast, toast } from "../../ui/toast";
 import { stops, t, tn } from "../../lib/i18n";
 import { USUAL_LOOK, modOutfit, outfitsOf } from "../../lib/outfits";
 import { characterMenuItems, modMenuItems } from "../extensions/menus";
+import { copyShareCode } from "../modtools/shareCode";
 
 // what the mod screens saw last, so menus opened anywhere know a mod's health and a character's mods
 const lastHealth = new Map<GameId, Map<string, ModHealth>>();
@@ -172,6 +173,7 @@ registerMenu("mod", ({ game, mod, selection }) => {
     !many && (currentRoute().modId !== mod.id ? { label: t("Details"), icon: "info", keys: "Enter", onClick: () => openDetails(mod) }
       : mod.source ? { label: t("View in Browse"), icon: "browse", title: t("The mod's GameBanana page in Browse"), onClick: () => go({ view: "browse", modId: mod.source!.modId }) }
       : { label: t("Close details"), icon: "x", onClick: () => closeRoute(["modId"]) }),
+    !many && { label: t("Open folder"), icon: "folder", title: t("Open the folder in File Explorer"), onClick: () => openFolder(mod) },
     // away from its list (a profile, Updates, another character): its card in Mods
     !many && !listsMod(currentRoute(), mod) && { label: t("Show in Mods"), icon: "mods", title: t("Opens the mod's list in Mods, with the mod picked"),
       onClick: () => showInMods(game, mod) },
@@ -185,6 +187,7 @@ registerMenu("mod", ({ game, mod, selection }) => {
     "-",
     !many && { label: t("Rename"), icon: "edit", keys: "F2", onClick: () => startRename(game, mod) },
     !many && subModItem(game, mod),
+    many && { label: t("Copy share code"), icon: "link", title: t("A line of text with links and your settings, to paste in a chat"), onClick: () => void copyShareCode({ game, scope: "mods", modIds: list.map((m) => m.id) }) },
     many && { label: t("Share as .gmod"), icon: "share", title: t("A small file with GameBanana links and your settings, to send to a friend or another PC"), onClick: () => exportMods(game, list) },
     ...modMenuItems(game, list),
     "-",
@@ -212,7 +215,6 @@ registerMenu("mod", ({ game, mod, selection }) => {
       "-",
       { label: t("Profiles"), icon: "profiles", items: profileItems(game, list) },
       !many && copyModName(mod.name),
-      !many && { label: t("Open folder"), icon: "folder", onClick: () => openFolder(mod) },
       !many && mod.source && { label: t("Open mod page"), icon: "browse", onClick: () => openModPage(mod) },
       !many && mod.source && { label: t("Open on GameBanana"), icon: "external", onClick: () => openOnGb(mod) },
       !many && !mod.source && { label: t("Find on GameBanana"), icon: "search", title: t("Looks for the mod's page by name and picture. Link it, and you hear of updates"), onClick: () => findOnline({ modId: mod.id, name: mod.name }) },
@@ -220,6 +222,7 @@ registerMenu("mod", ({ game, mod, selection }) => {
       fetching > 0 && { label: t("Show in Downloads"), icon: "downloads", title: tn(fetching, "Getting {n} new version", "Getting {n} new versions"), onClick: () => go("downloads") },
       fromGb.length > 0 && { label: t("Check for updates"), icon: "update", onClick: () => void checkForUpdates(game, fromGb) },
       many && { label: t("Combine into one mod"), icon: "layers", title: t("One mod with each of these as a part you can turn on or off in the mod's details. For mods that came in the same download"), onClick: () => void combineMods(game, list) },
+      !many && { label: t("Copy share code"), icon: "link", title: t("A line of text with links and your settings, to paste in a chat"), onClick: () => void copyShareCode({ game, scope: "mods", modIds: [mod.id] }) },
       !many && { label: t("Share as .gmod"), icon: "share", title: t("A small file with GameBanana links and your settings, to send to a friend or another PC"), onClick: () => exportMods(game, list) },
       !many && !mod.preview && mod.source && { label: t("Get preview from GameBanana"), icon: "image", onClick: () => void previewFromGb(game, mod) },
       !many && mod.customPreview && { label: t("Reset preview"), icon: "undo", title: t("Go back to the picture the mod came with"), onClick: () => void resetPreview(game, mod) },
@@ -227,7 +230,7 @@ registerMenu("mod", ({ game, mod, selection }) => {
       // set by gachamod by itself, or rarely changed
       { label: t("Favourite"), icon: "star", checked: allFav, onClick: () => void setFavourite(game, list, !allFav) },
       { label: t("Tags"), icon: "tag", onClick: () => askLib({ kind: "tags", game, mods: list }) },
-      { label: t("Set character"), icon: "characters", title: t("gachamod finds it by itself. Change it only when it guessed wrong"), onClick: () => askLib({ kind: "character", game, mods: list }) },
+      list.every((m) => !m.library) && { label: t("Set character"), icon: "characters", title: t("gachamod finds it by itself. Change it only when it guessed wrong"), onClick: () => askLib({ kind: "character", game, mods: list }) },
       outfitItem(game, list),
       !loadsItself(game) && list.some((m) => !m.goes) && { label: t("Exclude from automatic fixes"), icon: "lock", checked: allKept, title: noAutoFixTip(many), onClick: () => void setNoAutoFix(game, list, !allKept) },
     ),
@@ -272,6 +275,8 @@ export function characterMenu(game: GameId, name: string, roster = false): MenuE
     here && currentRoute().tab === "online"
       ? { label: t("View in Browse"), icon: "browse", title: t("Opens Browse with only {name}'s mods", { name }), onClick: () => go({ view: "browse", character: name }) }
       : { label: t("Find mods online"), icon: "browse", onClick: () => go({ view: "library", character: name, tab: "online" }) },
+    { label: t("Open folder"), icon: "folder", disabled: known && !mods.length, title: known && !mods.length ? t("No mods for {name} yet", { name }) : t("Opens {name}'s mods in File Explorer", { name }),
+      onClick: () => openCharacterFolder(lastMods.get(game) ?? [], name) },
     "-",
     { label: t("Wear"), icon: "layers", disabled: known && !outfits.length, title: known && !outfits.length ? t("No mods for {name} yet", { name }) : t("Pick the mod {name} wears. The others turn off", { name }),
       items: outfits.slice(0, 40).map((m) => ({ label: m.name, checked: m.enabled, onClick: () => void wear(m.id) })) },

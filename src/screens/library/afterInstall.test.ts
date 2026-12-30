@@ -130,6 +130,21 @@ describe("a mod whose page has several files", () => {
   });
 });
 
+describe("a library other mods call", () => {
+  const glow = () => { const id = mod("GlowFX"); Object.assign(fake.mods.at(-1)!, { library: "GlowFX", enabled: true }); return id; };
+  it("that came along keeps its own message beside the mod's", async () => {
+    await after.afterInstall("Installed Coat", "zzz", [mod("Hat"), mod("Coat")].slice(1));
+    await after.afterInstall("Got GlowFX, which Coat needs", "zzz", [glow()]);
+    expect(fake.said.map((s) => s.text)).toEqual(["Installed the mod and turned it on", "Got GlowFX, which Coat needs"]);
+    expect(last().buttons).toEqual(["View mod"]);
+  });
+  it("is named, so the player can find it", async () => {
+    mod("Hat");
+    await after.afterInstall("Installed GlowFX", "zzz", [glow()]);
+    expect(last().text).toBe("Installed GlowFX");
+  });
+});
+
 describe("several installs in a run", () => {
   const install = async (id: string, who: string | null) => after.afterInstall(`Installed ${id}`, "zzz", [mod(id, who)]);
 

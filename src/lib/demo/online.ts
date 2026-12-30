@@ -258,6 +258,7 @@ export function registerOnlineDemo() {
       emit();
       return { ...items.find((i) => i.id === id)! };
     },
+    library_get: async () => { await demoWait(900); return false; },
     queue_cancel: ({ id }) => {
       const i = items.find((x) => x.id === Number(id));
       if (!i) throw { kind: "invalid", message: "That download isn't in the list anymore" };

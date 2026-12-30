@@ -8,6 +8,7 @@
 //! export can put every mod's files in for a full copy. One file can hold several games, each with its profiles.
 //! Format 1 files (one game, always with files) still open.
 
+pub mod code;
 pub mod folders;
 mod resolve;
 #[cfg(test)]
@@ -754,6 +755,16 @@ pub fn export(db: &Shared, req: &ExportRequest, progress: &dyn Fn(u64, u64)) -> 
     if !matches!(mode, "links" | "unlinked" | "files") { return Err(Error::Invalid(format!("\"{mode}\" isn't a way gachamod can save mods"))); }
     go();
     let cancelled = |e: Error| if stopped() { Error::Cancelled } else { e };
+    let Contents { manifest, embeds, media, res, read } = collect(db, req, mode)?;
+    let (path, size) = crate::progress::part(read, 1.0, || write_pack(&dest, &manifest, &embeds, &media, progress)).map_err(cancelled)?;
+    Ok(ExportResult { path, size, ..res })
+}
+
+/// What goes into a file or a share code: the list, the files to put beside it, and the counts. `read`: how much of the
+/// progress bar the reading took.
+struct Contents { manifest: Manifest, embeds: Vec<Embed>, media: Vec<(PathBuf, String)>, res: ExportResult, read: f64 }
+
+fn collect(db: &Shared, req: &ExportRequest, mode: &str) -> Result<Contents> {
     // the rows, holding the database only for that
     let (scope, parts) = crate::progress::aside(0.0, 0.1, || pick(&lock(db), req, req.include_vars))?;
     let (mut parts, _) = narrow(req, &scope, parts);
@@ -827,8 +838,7 @@ pub fn export(db: &Shared, req: &ExportRequest, progress: &dyn Fn(u64, u64)) -> 
         res.mods += gp.mods.len() as u32;
         manifest.games.push(gp);
     } Ok(()) })?;
-    let (path, size) = crate::progress::part(read, 1.0, || write_pack(&dest, &manifest, &embeds, &media, progress)).map_err(cancelled)?;
-    Ok(ExportResult { path, size, ..res })
+    Ok(Contents { manifest, embeds, media, res, read })
 }
 
 fn zip_error(e: zip::result::ZipError) -> Error { Error::Archive(format!("Couldn't write the file ({e})")) }

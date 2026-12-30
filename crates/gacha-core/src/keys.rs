@@ -867,6 +867,19 @@ pub fn keys_in(mod_id: &str, dir: &Path) -> ModKeys { read_keys(mod_id, &load(di
 
 // ── key names ──
 
+/// What this PC's keyboard prints on a punctuation key ("OEM_4" is "[" in the US and "ß" in Germany).
+pub(crate) fn printed(name: &str) -> Option<String> {
+    #[cfg(all(windows, not(test)))]
+    if let Some(vk) = name.starts_with("OEM_").then(|| vk_named(name)).flatten() {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MapVirtualKeyW, MAPVK_VK_TO_CHAR};
+        // SAFETY: a pure lookup.
+        let c = unsafe { MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR) };
+        return char::from_u32(c & 0xFFFF).filter(|c| !c.is_control() && !c.is_whitespace()).map(String::from);
+    }
+    let _ = name;
+    None
+}
+
 fn vk_named(name: &str) -> Option<u32> {
     Some(match name {
         "LBUTTON" => 0x01, "RBUTTON" => 0x02, "CANCEL" => 0x03, "MBUTTON" => 0x04, "XBUTTON1" => 0x05, "XBUTTON2" => 0x06,

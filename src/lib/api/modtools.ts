@@ -48,7 +48,7 @@ export interface FixVotes { yes: number; no: number; own: boolean; fails: boolea
  *  "key": the section `inis[0]` of `ini` gets the key `to` for `from`, which the loader can't read. No `to`: the player presses one.
  *  "loader": open XXMI Launcher, which updates `to` (WWMI, EFMI) when it starts.
  *  "on": turn on the mod `modId`, a library the mod uses that is installed but off; `to` is the library's name.
- *  "find": search GameBanana for `to`, a library the mod uses that isn't installed.
+ *  "find": get `to`, a library the mod uses that isn't installed (queue.getLibrary).
  *  "page": open the mod's page (an add-on's ini installed without the mod it goes into; the page says which).
  *  "version": pick one of `inis`, .pak sets of the mod that are versions of the same thing. `ini` is the one for the game now.
  *  "allow": the question about the loader programs need (library/CodeAsk.tsx). "mine": the player knows this program. "first": this mod's file goes
@@ -483,6 +483,7 @@ export const modKeys = {
 
 /** Shared packs save as .gmod. Files from before the rename end in .gachamod and still open. */
 export const PACK_EXT = "gmod";
+export interface ShareCode { code: string; mods: number; unlinked: number; unlinkedNames: string[]; profiles: number }
 export const PACK_EXTS = ["gmod", "gachamod"];
 export const isPackFile = (path: string) => PACK_EXTS.some((x) => path.toLowerCase().endsWith(`.${x}`));
 
@@ -502,6 +503,10 @@ export const packs = {
   /** Put a .gmod file on the clipboard, as Ctrl+C in Explorer does (Windows). */
   copy: (path: string) => call<void>("pack_copy", { path }),
   onProgress: (cb: (p: { done: number; total: number }) => void) => listen<{ done: number; total: number }>(EVENTS.packProgress, cb),
+  /** The share code of what `req` picks: links and settings as one line of text. `copy`: onto the clipboard too (Windows). */
+  code: (req: Partial<Omit<ExportRequest, "dest" | "files">>, copy: boolean) => call<ShareCode>("pack_code_make", { req, copy }),
+  /** The path of a .gmod file made from the code on the clipboard, or in `text`, for the import window. */
+  openCode: (text: string | null) => call<string>("pack_code_open", { text }),
 };
 
 export const imm = {

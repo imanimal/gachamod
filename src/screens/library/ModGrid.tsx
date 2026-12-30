@@ -40,6 +40,7 @@ import { ModCard } from "./ModCard";
 import { useBatched } from "./useBatched";
 import { t, tn } from "../../lib/i18n";
 import { useModsFormat } from "../../lib/theme";
+import { copyShareCode } from "../modtools/shareCode";
 
 export interface ModGridProps {
   game: GameId;
@@ -325,6 +326,7 @@ export function ModGrid({ game, mods, all, setMods, view: asked = "grid", loadin
         <IconButton size="sm" icon="keyboard" label={t("Make toggles work only while the character is on screen")}
           onClick={() => void keysOnlyOnScreen(game, picked.filter((m) => m.hasKeys))} />
       )}
+      <IconButton size="sm" icon="link" label={t("Copy share code")} onClick={() => void copyShareCode({ game, scope: "mods", modIds: picked.map((m) => m.id) })} />
       <Button size="sm" variant="ghost" icon="share" title={t("Share these as a .gmod file")} onClick={() => exportMods(game, picked)}>{t("Share")}</Button>
       {/* the AI helper joins the menu, so the bar fits a small window */}
       <IconButton size="sm" icon="more" label={t("More actions")} onClick={(e) => openMenu(e.currentTarget, [

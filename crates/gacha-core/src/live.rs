@@ -891,25 +891,28 @@ fn refuse(m: &ModEntry, inis: &[(PathBuf, String, String)]) -> Option<String> {
     if m.rel_path.to_ascii_lowercase().contains("_managed_") || inis.iter().any(|(_, _, t)| t.contains("modmanageragl")) {
         return Some("No Reload Mod Manager manages it. Move your mods out of it first (Settings, Mods)".into());
     }
-    inis.iter().find_map(|(_, _, t)| library_namespace(t)).map(|_| "It's a library other mods use, so it has to stay on".into())
+    m.library.clone().or_else(|| inis.iter().find_map(|(_, _, t)| library_namespace(t))).map(|_| "It's a library other mods use, so it has to stay on".into())
 }
 
-/// The namespace (in small letters) of an ini that is a library for other mods.
+/// The namespaces (in small letters) an ini declares.
+fn namespaces(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.lines().filter(|l| line_key(l).as_deref() == Some("namespace")).map(|l| value(l).to_ascii_lowercase()).filter(|v| !v.is_empty())
+}
+
+/// The namespace (in small letters) of an ini that is a library for other mods, whoever uses it.
 fn library_namespace(text: &str) -> Option<String> {
-    const LIBS: [&str; 8] = ["orfix", "rabbitfx", "slotfix", "healthbar", "texfx", "global\\", "offsetfix", "skinfix"];
     const CORES: [&str; 6] = ["gimi", "srmi", "wwmi", "zzmi", "efmi", "himi"];
-    text.lines().filter(|l| line_key(l).as_deref() == Some("namespace")).map(|l| value(l).to_ascii_lowercase())
-        .find(|v| LIBS.iter().any(|x| v.contains(x)) || CORES.iter().any(|c| v == c || v.starts_with(&format!("{c}\\"))))
+    namespaces(text).find(|v| crate::ini::known_library(v) || CORES.iter().any(|c| v == c || v.starts_with(&format!("{c}\\"))))
 }
 
-/// A library that mods which switch in game use. Their folders are on in every profile, so the library stays on with them
-/// whatever the profile says: turning it off would break them, and going off and on again cost a reload at every switch
-/// between a profile from before it came and one from after.
-pub(crate) fn stays_for_live(db: &Db, game: &str, m: &ModEntry) -> bool {
+/// A library that mods which are on in a profile use (`on`), or ones that switch in game: their folders are on in every profile. It
+/// stays on with them whatever the profile's list says: turning it off would break them, and going off and on again cost a reload at
+/// every switch between a profile from before it came and one from after.
+pub(crate) fn stays_for(db: &Db, game: &str, m: &ModEntry, on: impl Fn(&str) -> bool) -> bool {
     let Some(names) = library_names(m) else { return false };
     let live = groups_by_mod(db, game);
     let Ok(mods) = crate::library::list(db, game) else { return false };
-    mods.iter().any(|o| live.contains_key(&o.id) && uses(o, &names))
+    mods.iter().any(|o| o.id != m.id && (live.contains_key(&o.id) || on(&o.id)) && uses(o, &names))
 }
 
 fn ini_texts(m: &ModEntry) -> impl Iterator<Item = String> {
@@ -920,7 +923,7 @@ fn ini_texts(m: &ModEntry) -> impl Iterator<Item = String> {
 /// is, so its inis aren't read.
 pub(crate) fn library_names(m: &ModEntry) -> Option<Vec<String>> {
     if m.character.is_some() { return None; }
-    let names: Vec<String> = ini_texts(m).filter_map(|t| library_namespace(&t)).map(|n| format!("\\{n}\\")).collect();
+    let names: Vec<String> = ini_texts(m).flat_map(|t| if m.library.is_some() { namespaces(&t).collect() } else { library_namespace(&t).into_iter().collect::<Vec<_>>() }).map(|n| format!("\\{n}\\")).collect();
     (!names.is_empty()).then_some(names)
 }
 

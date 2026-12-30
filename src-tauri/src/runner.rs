@@ -197,6 +197,20 @@ enum Installed {
     NoMod { later: bool },
 }
 
+/// Queue the file that holds a library some mod calls. False when none was found.
+pub async fn fetch_library(http: &reqwest::Client, data: &Path, db: &Shared, queue: &Mutex<Queue>, w: &gacha_core::libraries::Wanted<'_>) -> bool {
+    // one at a time: twenty mods that came in together need the same one
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE.lock().await;
+    let key = gacha_core::libraries::key(w.ns);
+    if lk(queue).items.iter().any(|i| i.req.game == w.game && !i.state.finished() && i.req.meta.library.as_deref() == Some(key.as_str())) { return true; }
+    let Some(req) = gacha_core::libraries::find(http, data, w).await else { return false };
+    gacha_core::logs::info(format!("{}: {} calls {}, which is in {}", w.game, w.needed_by, w.ns, req.file_name));
+    let item = lk(queue).add(req);
+    persist(db, &item);
+    true
+}
+
 struct Runner {
     /// Sends an event to the window.
     send: Box<dyn Fn(&str, serde_json::Value) + Send + Sync>,
@@ -594,6 +608,9 @@ impl Runner {
                 if !shown.is_empty() {
                     if let Some(req) = item.follow_up(&ids) { let next = lk(&self.queue).add(req); persist(&self.db, &next); }
                     self.wake_waiting(&item.req.game, &o.installed);
+                    let linked = item.req.meta.source.clone();
+                    let (r, game) = (self.clone(), item.req.game.clone());
+                    tauri::async_runtime::spawn(async move { r.fetch_libraries(&game, shown, linked).await });
                 }
                 self.emit();
                 (self.send)(events::LIBRARY_CHANGED, serde_json::json!({ "game": item.req.game }));
@@ -611,6 +628,7 @@ impl Runner {
                 let mut text = match character { Some(c) => format!("{verb} {what} for {c}"), None => format!("{verb} {what}") };
                 // another version of the file, or the same one again, is no update
                 let swapped = updated && !again && (item.req.swap || had.is_some_and(|h| !newer(&h, item.req.meta.source.as_ref())));
+                if let Some(by) = item.req.meta.needed_by.as_deref().filter(|_| !nothing) { text = format!("Got {}, which {by} needs", item.name()); }
                 if again { text = back.map_or(downloaded.clone(), |n| format!("{downloaded}. {}", files_back(n, lacked.len()))); }
                 else if swapped { text = format!("Now using {}", item.req.file_name); }
                 // the copy it took the place of waits in the trash for Undo (screens/library/afterInstall.ts)
@@ -654,6 +672,22 @@ impl Runner {
     async fn missing(&self, item: &QueueItem) -> Vec<String> {
         let (db, game, id) = (self.db.clone(), item.req.game.clone(), item.req.meta.replaces.clone().unwrap_or_default());
         tauri::async_runtime::spawn_blocking(move || gacha_core::ini::missing_files(&db, &game, &id)).await.unwrap_or_default()
+    }
+
+    /// Libraries the new mods call that aren't here (RabbitFX, KatMatcapFX) are downloaded too, from the mod's page or wherever GameBanana has
+    /// them (gacha-core libraries.rs). One nobody could find stays on the mod's card in Problems.
+    async fn fetch_libraries(self: Arc<Self>, game: &str, mods: Vec<String>, page: Option<ModSource>) {
+        for id in mods {
+            let (db, g, i) = (self.db.clone(), game.to_string(), id.clone());
+            let missing = tauri::async_runtime::spawn_blocking(move || gacha_core::ini::missing_libraries_shared(&db, &g, &i)).await.ok().and_then(|r| r.ok()).unwrap_or_default();
+            if missing.is_empty() { continue; }
+            let Ok(m) = gacha_core::library::get(&lk(&self.db), game, &id) else { continue };
+            let source = m.source.clone().or_else(|| page.clone());
+            for ns in missing {
+                let w = gacha_core::libraries::Wanted { game, ns: &ns, needed_by: &m.name, source: source.as_ref(), pressed: false };
+                if fetch_library(&self.http, &self.data, &self.db, &self.queue, &w).await { self.emit(); self.pump.notify_one(); }
+            }
+        }
     }
 
     /// Downloads whose files go into a mod that wasn't here go in now that it is.
@@ -923,6 +957,33 @@ mod tests {
             for _ in 0..400 { r.tick(); let _ = tokio::time::timeout(Duration::from_millis(50), r.pump.notified()).await; if done(&lk(&r.queue)) { return; } }
             panic!("{:?}", lk(&r.queue).items);
         });
+    }
+
+    /// Asks GameBanana: `cargo test -p gachamod --lib brings_its_libraries -- --ignored --nocapture`. A mod that calls one library from its own
+    /// page and one from a tool page its text links to: both come by themselves, once.
+    #[test]
+    #[ignore]
+    fn a_mod_brings_its_libraries() {
+        let t = tempfile::tempdir().unwrap();
+        let (r, sent) = runner(t.path());
+        let loader = t.path().join("loader");
+        let paths = gacha_core::games::GamePaths { importer_dir: Some(loader.to_string_lossy().into()), mods_dir: Some(loader.join("Mods").to_string_lossy().into()), ..Default::default() };
+        gacha_core::games::save_paths(&lk(&r.db), "zzz", &paths).unwrap();
+        for n in ["Coat", "Coat two"] {
+            let from = t.path().join(n);
+            std::fs::create_dir_all(&from).unwrap();
+            std::fs::write(from.join("coat.ini"), "[TextureOverrideCoat]\nhash = 0011aabb\nib = ResourceCoat\nrun = CommandList\\KatMatcapFX\\Clear\nrun = CommandList\\KatJiggerPhysic\\DispatchBegin\ndrawindexed = auto\n").unwrap();
+            let source = ModSource { site: "gamebanana".into(), mod_id: 732787, file_id: Some(1946232), url: "https://gamebanana.com/mods/732787".into(), ..Default::default() };
+            lk(&r.queue).add(QueueRequest { game: "zzz".into(), local_path: Some(from.to_string_lossy().into()), meta: install::InstallMeta { name: Some(n.into()), character: Some("Phoenix Reffaella".into()), source: Some(source), again: true, ..Default::default() }, ..Default::default() });
+        }
+        turn(&r, |q| q.items.len() >= 4 && q.items.iter().all(|i| i.state.finished()));
+        std::thread::sleep(Duration::from_secs(3));
+        let mods = gacha_core::library::list(&lk(&r.db), "zzz").unwrap();
+        for m in &mods { println!("{} | {} | {:?} | {:?} | on {} | {:?}", m.rel_path, m.name, m.character, m.library, m.enabled, m.notes); }
+        for (_, w) in lk(&sent).iter().filter(|(e, _)| e == events::TOAST) { println!("{}", w["text"]); }
+        let mut libs: Vec<&str> = mods.iter().filter_map(|m| m.library.as_deref()).collect();
+        libs.sort_unstable();
+        assert_eq!((libs, mods.len(), lk(&r.queue).items.len()), (vec!["KatJiggerPhysic", "KatMatcapFX"], 4, 4));
     }
 
     /// The connection goes with a queue full of downloads: nothing fails and nothing more starts, one question finds out when it's

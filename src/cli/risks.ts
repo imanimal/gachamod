@@ -39,9 +39,9 @@ const CLICKS = set(`
   fix_move_in fixers_download fixers_github fixers_stop_waiting fixes_apply fixes_question_close foreign_import
   game_cancel game_close game_set_shown game_stop games_detect graphics_pack graphics_preset graphics_set hotkeys_sync integration_set
   keylist_choose keylist_choose_many keylist_set keys_numpad_move keys_on_screen keys_on_screen_all keys_put_back keys_rebind keys_rebind_many keys_set_off
-  launch_unsafe_off lint_fix live_add live_menu_set live_pick live_remove live_set_all merged_split
+  launch_unsafe_off library_get lint_fix live_add live_menu_set live_pick live_remove live_set_all merged_split
   mod_clear_preview mod_fetch_preview mod_set_part mod_set_preview mod_set_var mod_update_meta mods_dismiss_parent mods_leave_splits mods_merge mods_put_together mods_set_enabled mods_set_pages
-  open_url otherkeys_keep otherkeys_move owned_fetch owned_import owned_import_file owned_set pack_copy pack_stop pak_loader_set patches_refresh placed_add
+  open_url otherkeys_keep otherkeys_move owned_fetch owned_import owned_import_file owned_set pack_code_make pack_code_open pack_copy pack_stop pak_loader_set patches_refresh placed_add
   profile_activate profile_create profile_restore_deleted profile_restore_version profile_set_mods profile_update profiles_reorder
   queue_cancel queue_choose queue_from_last_time queue_pause queue_resume queue_retry queue_retry_many report_save reveal_path shortcuts_create shortcuts_create_game storage_cancel switcher_set tests_set translate_get trash_restore`);
 

@@ -447,6 +447,7 @@ export function KeyEditor({ game, modId, compact }: { game: GameId; modId: strin
   const body = (
     <>
       {onScreenRow}
+      {!compact && <p className="hint">{t("Press a key in game to change the look. Each profile keeps your pick, when the mod saves it. The switches here only turn a key off.")}</p>}
       {pad.length > 0 && !kept && keys.modId === modId && (
         <NumpadLine moves={pad} shown={padShown} busy={busy === "pad"} disabled={busy !== null}
           onShow={() => setPadShown(true)} onCancel={() => setPadShown(false)}

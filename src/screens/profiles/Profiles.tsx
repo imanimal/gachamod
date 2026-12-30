@@ -29,6 +29,7 @@ import { ProfileThumb, useProfileBanner } from "./ProfileThumb";
 import { NameField } from "../../ui/Rename";
 import { useSelectAllKey } from "../../ui/selectAll";
 import { toast } from "../../ui/toast";
+import { pasteShareCode } from "../modtools/shareCode";
 import "./menus";
 import "../library/library.css";
 import "./profiles.css";
@@ -180,6 +181,7 @@ export function Profiles() {
     <div className="page profiles">
       <PageHeader title={t("Profiles")} icon="profiles" sub={profileTip()}
         actions={<>
+          <Button icon="paste" onClick={() => void pasteShareCode()} title={t("Add the mods and profiles from a share code you copied")}>{t("Paste share code")}</Button>
           <Button icon="plus" onClick={() => startNewProfile(gid, "empty")} title={t("A profile with every mod off, for playing without mods")}>{t("Empty profile")}</Button>
           <Button variant="primary" icon="plus" onClick={() => startNewProfile(gid)} title={t("Saves the mods on now as a new profile")}>{t("New profile")}</Button>
         </>} />

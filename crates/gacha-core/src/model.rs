@@ -258,6 +258,10 @@ pub struct ModEntry {
     /// Sidecar::goes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goes: Option<Goes>,
+    /// It is a library other mods call into (RabbitFX, KatMatcapFX), by its name (`QuickFacts::library`). Never a character's,
+    /// and it clashes with nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library: Option<String>,
 }
 
 impl ModEntry {

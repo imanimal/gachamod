@@ -7,14 +7,14 @@ import type { AdultInfo } from "../../lib/adult";
 import { useFixerBusy, votesLine } from "../../lib/fixes";
 import { t, tn } from "../../lib/i18n";
 import { portraitNow, usePortraitsVersion } from "../../lib/portraits";
-import { Badge, Button, IconButton, timeAgo } from "../../ui/kit";
+import { Badge, Button, IconButton, timeAgo, Toggle } from "../../ui/kit";
 import { Icon, type IconName } from "../../ui/Icon";
 import { useFitText } from "../../ui/fitText";
 import { CharLink } from "../../ui/Links";
 import { KeyCap } from "../../ui/Pad";
 import { wordBreaks } from "../../ui/wordBreaks";
 import { useQueueStep } from "../browse/cardQueue";
-import { updateInQueue, useUpdating } from "../library/actions";
+import { setOn, updateInQueue, useUpdating } from "../library/actions";
 import { KindLink } from "../library/ModCard";
 import { ModLink } from "../modtools/ModLink";
 import { Preview, pictureOf, type NsfwMode } from "../library/Preview";
@@ -130,6 +130,12 @@ function Vote({ on, label, title, onClick }: { on: boolean; label: string; title
   return <span ref={box} className="fix-vote"><Button size="sm" variant={on ? "secondary" : "ghost"} aria-pressed={on} title={on ? t("You said this. Press again to take it back") : title} onClick={onClick}>{label}</Button></span>;
 }
 
+/** The mod's own switch, to try a fix in game without leaving the list. */
+function ModSwitch({ game, mod }: { game: GameId; mod: ModEntry }) {
+  return <span className="fix-on"><Toggle size="sm" checked={mod.enabled} ariaLabel={mod.name} title={mod.enabled ? t("Turn off") : t("Turn on")}
+    onChange={(v, shift) => void setOn(game, [mod], v, undefined, null, shift)} /></span>;
+}
+
 /** Undo, or why there is none, or making it again, and how the fix went. */
 export function MadeButtons({ m, onUndo, onRedo, onWorks, onWrong }: { m: Made; onUndo: (m: Made) => void; onRedo: (m: Made) => void; onWorks: (m: Made) => void; onWrong: (m: Made) => void }) {
   const step = useStep(`made:${m.id}`);
@@ -153,6 +159,6 @@ export const MadeCard = memo(function MadeCard({ game, m, at, selected, adult, o
       picture={<ModPicture game={game} mod={m.mod} name={m.name} adult={adult} />}
       badges={<><Badge tone={o.tone} icon={icon} title={o.title}>{o.label}</Badge>{m.undone && saidOf(m) === false && <Badge tone="warn" icon="flag" title={outcomeWords("wrong").title}>{outcomeWords("wrong").label}</Badge>}</>}
       sub={<span title={new Date(m.at * 1000).toLocaleString()}>{t("{when}, by {who}", { when: timeAgo(m.at), who: m.tool || "gachamod" })}</span>}
-      line={what} more={votesLine(m.votes)} foot={<MadeButtons m={m} onUndo={onUndo} onRedo={onRedo} onWorks={onWorks} onWrong={onWrong} />} />
+      line={what} more={votesLine(m.votes)} foot={<>{m.mod && <ModSwitch game={game} mod={m.mod} />}<MadeButtons m={m} onUndo={onUndo} onRedo={onRedo} onWorks={onWorks} onWrong={onWrong} /></>} />
   );
 });

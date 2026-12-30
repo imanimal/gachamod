@@ -257,6 +257,10 @@ pub fn run() {
             if !gacha_core::sandbox::on() { gacha_core::devtools::accept_hand_offs(&app.config().identifier); }
             let (state, damaged) = state::AppState::new(data_dir)?;
             start::mark("database");
+            // SYSTEM: a loader folder picked wrongly in an older version (games.rs)
+            if let Ok(d) = state.db.lock() {
+                if let Err(e) = gacha_core::games::mend(&d) { gacha_core::logs::warn(format!("Couldn't check the mod loader folders: {e}")); }
+            }
             // SYSTEM: Linux, the user's own command for starting Windows programs (wine.rs)
             gacha_core::wine::set_custom_runner(state.db.lock().ok().and_then(|d| d.setting(gacha_core::wine::RUNNER_SETTING).ok().flatten()));
             // SYSTEM: a language picked in gachamod setup becomes the Language setting
@@ -638,6 +642,8 @@ pub fn run() {
             commands::modtools::pack_undo,
             commands::modtools::pack_stop,
             commands::modtools::pack_copy,
+            commands::modtools::pack_code_make,
+            commands::modtools::pack_code_open,
             commands::modtools::imm_detect,
             commands::modtools::imm_takeover,
             commands::modtools::nrmm_detect,
@@ -662,6 +668,7 @@ pub fn run() {
             commands::online::queue_get,
             commands::online::direct_files,
             commands::online::queue_add,
+            commands::online::library_get,
             commands::online::queue_cancel,
             commands::online::queue_pause,
             commands::online::queue_resume,

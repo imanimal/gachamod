@@ -49,7 +49,7 @@ function buttonFor(en: string): ToastAction | undefined {
 const PLACES: Array<[RegExp, ToastAction]> = [
   [/signed out of GameBanana|Sign in again in Settings/i, { label: t("GameBanana settings"), run: settings("account") }],
   [/IMM manages this mod|No Reload Mod Manager (manages|picks)/i, { label: t("Move mods"), run: settings("others") }],
-  [/XXMI Launcher isn't installed|prefix to put XXMI Launcher in/i, { label: t("XXMI Launcher settings"), run: settings("xxmi") }],
+  [/XXMI Launcher isn't installed|XXMI Launcher\.exe isn't there|couldn't find XXMI Launcher\.exe|prefix to put XXMI Launcher in/i, { label: t("XXMI Launcher settings"), run: settings("xxmi") }],
   // Linux: nothing to run a Windows program with (gacha-core wine.rs)
   [/no Wine or Proton to start/i, { label: t("Wine and Proton"), run: settings("runner") }],
   [/Open XXMI Launcher (once|and)|Set it in XXMI Launcher|launch in XXMI Launcher|Only XXMI Launcher can/i,

@@ -10,6 +10,7 @@
 // { view: "library", character, tab?: "online" | "ext:<id>" }, plus modId for the details. A type has Installed and
 // Online too ({ tab: "online", kind } for Online), and Online lists that type on GameBanana. O marks a character as
 // owned. Owner: LIBRARY area (docs/spec.md, "Library").
+import { openCharacterFolder } from "./actions";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type SetStateAction } from "react";
 import { errorText, type GameId, type GameState, type ModEntry } from "../../lib/api";
 import { characterTabs, useExtensions } from "../../lib/extensions";
@@ -313,6 +314,8 @@ export function ModsScreen({ game, group, roster, order, mods, setMods, loaded, 
                 tabs={[{ value: "installed", label: t("Installed"), icon: "mods", count: failure ? undefined : own.length }, { value: "online", label: t("Online"), icon: "browse", title: char ? t("{name} mods on GameBanana", { name: display }) : t("{type} mods on GameBanana", { type: display }) },
                   ...(char ? extTabs : []).map((e) => ({ value: `ext:${e.id}`, label: e.manifest!.characterTab!.title, icon: "puzzle" as const, title: t("From the {name} extension", { name: e.manifest!.name }) }))]} />
               {char && on.length > 0 && <Button size="sm" variant="ghost" icon="power" onClick={() => void allOff()} title={t("Turns off every mod for {name}", { name: display })}>{t("Turn all off")}</Button>}
+              {char && <Button size="sm" variant="ghost" icon="folder" disabled={!own.length} title={own.length ? t("Opens {name}'s mods in File Explorer", { name: display }) : t("No mods for {name} yet", { name: display })}
+                onClick={() => openCharacterFolder(mods, display)}>{t("Open folder")}</Button>}
               {char && <Button size="sm" variant="ghost" icon={owned ? "check" : "plus"} className={owned ? "char-owned on" : "char-owned"} aria-pressed={owned}
                 onClick={() => void toggleOwned(gid, display)}
                 title={owned ? t("You own {name}. Click to mark as not owned (O)", { name: display }) : t("Mark {name} as owned, for the Owned filter on {page} (O)", { name: display, page: many })}>

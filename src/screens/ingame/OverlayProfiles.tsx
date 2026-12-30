@@ -11,11 +11,12 @@ import { sayF10 } from "../../lib/elevation";
 import { loadsItself } from "../../lib/games";
 import { stops, t, tb, tn } from "../../lib/i18n";
 import type { NsfwMode } from "../../lib/prefs";
-import { menuHandler, type MenuEntry } from "../../ui/ContextMenu";
+import { menuHandler, rare, type MenuEntry } from "../../ui/ContextMenu";
 import { Icon } from "../../ui/Icon";
 import { Button, IconButton, Waiting } from "../../ui/kit";
 import { briefNotes, publish, summarize } from "../library/data";
 import { deleteProfile, duplicateProfile, quickNewProfile, requestEdit, takeEditRequest, useEditRequest } from "../profiles/actions";
+import { copyShareCode } from "../modtools/shareCode";
 import { askHotkey } from "../profiles/HotkeyAsk";
 import { ProfileIcon } from "../profiles/ProfileIcon";
 import { profilesChanged, shownProfiles, useCharacters, useProfiles, useSwitching } from "../profiles/data";
@@ -26,7 +27,7 @@ import { useWishRing } from "./OverlayTiles";
 import type { Who } from "./overlayWho";
 import { Wishes } from "./wishes";
 
-export function ProfilesTab({ game, everyone, mods, inUse: use, viewOf, troubleOf, editing, onEditing, onSay, onApp }: {
+export function ProfilesTab({ game, everyone, mods, inUse: use, viewOf, troubleOf, editing, onEditing, onSay, onApp, onPaste }: {
   game: GameId;
   everyone: Who[]; mods: ModEntry[] | null; inUse: InUse; viewOf: (modId: string, name: string) => NsfwMode; troubleOf: (modId: string) => Mark | null;
   /** The profile that is open, by its id. */
@@ -35,6 +36,8 @@ export function ProfilesTab({ game, everyone, mods, inUse: use, viewOf, troubleO
   onSay: (text: string, bad?: boolean) => void;
   /** Open one profile in gachamod's own window, or the page with all of them: hidden ones are only there. */
   onApp: (id: number | null) => void;
+  /** Open the copied share code there: the import window is only there. */
+  onPaste: () => void;
 }) {
   const { list: all, error, reload } = useProfiles(game);
   const list = useMemo(() => shownProfiles(all), [all]);
@@ -118,9 +121,10 @@ export function ProfilesTab({ game, everyone, mods, inUse: use, viewOf, troubleO
     { header: p.name },
     { label: inUse === p.id ? t("On now") : t("Switch to {name}", { name: p.name }), icon: inUse === p.id ? "check" : "swap", keys: inUse === p.id ? undefined : "Enter", disabled: inUse === p.id, onClick: () => pick(p) },
     { label: t("Pick the mods"), icon: "mods", onClick: () => edit(p.id) },
+    { label: t("Copy share code"), icon: "link", onClick: () => void copyShareCode({ game, scope: "profile", profileId: p.id }) },
     { label: t("Rename"), icon: "edit", keys: "F2", onClick: () => requestEdit(p.id, "rename") },
     { label: p.hotkey ? t("Hotkey: {key}", { key: p.hotkey }) : t("Set a hotkey"), icon: "keyboard", onClick: () => askHotkey(game, p) },
-    { label: t("Duplicate"), icon: "copy", onClick: () => void duplicateProfile(game, p) },
+    ...rare({ label: t("Duplicate"), icon: "copy", onClick: () => void duplicateProfile(game, p) }),
     { label: t("Open in gachamod"), icon: "expand", onClick: () => onApp(p.id) },
     "-",
     { label: t("Delete"), icon: "trash", danger: true, keys: "Del", disabled: only, title: only ? t("The only profile can't be deleted") : t("Your mods stay installed. Undo brings it back"), onClick: () => void drop(p) },
@@ -175,6 +179,7 @@ export function ProfilesTab({ game, everyone, mods, inUse: use, viewOf, troubleO
           <div className="ov-prof-more">
             <Button size="sm" icon="plus" onClick={() => make("now")} title={t("Keeps the mods that are on now, and switches to it")}>{t("New profile from the mods on now")}</Button>
             <Button size="sm" icon="plus" onClick={() => make("empty")} title={t("Starts with no mods. The game changes when you switch to it")}>{t("New profile with no mods")}</Button>
+            <Button size="sm" icon="paste" onClick={onPaste} title={t("Opens the code you copied in the main gachamod window. The menu closes")}>{t("Paste share code")}</Button>
             <Button size="sm" variant="ghost" icon="expand" onClick={() => onApp(null)} title={t("The Profiles page in the main gachamod window, with the hidden ones too. The menu closes")}>{t("Open in gachamod")}</Button>
           </div>
     </div>

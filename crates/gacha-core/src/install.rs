@@ -63,6 +63,16 @@ pub struct InstallMeta {
     /// Passwords the page gives for its archives.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub passwords: Vec<String>,
+    /// What the mod's notes say once it is in: the page a library came from, when that is another mod's or a tool's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    /// It is a library other mods call, under this namespace (`ini::norm_ns`): one that gachamod fetched for `needed_by`, or that
+    /// `as_library` found it to be.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub library: Option<String>,
+    /// The mod that needs it, by name, for the message.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub needed_by: Option<String>,
     /// Its files go somewhere else than Mods: `outside.rs` found that out, never the caller.
     #[serde(skip)]
     pub goes: Option<crate::model::Goes>,
@@ -837,6 +847,8 @@ fn place_as(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Path,
     update::take_up(db, game);
     // files with a fixed place go in on the first call only: a second one answers a choice from the same files
     let unreal = crate::games::def(game).is_some_and(|g| g.paks());
+    let library = if unreal { None } else { as_library(db, game, staging, meta)? };
+    let meta = library.as_ref().unwrap_or(meta);
     // what the player set in the game is in the old copy before the new one takes its place
     if let (true, Some(id)) = (unreal, &meta.replaces) { crate::paks::fetch_settings(&*lock(db)?, game, std::slice::from_ref(id)); }
     let r = if unreal { place_paks(db, data_dir, game, staging, meta, choose, every) }
@@ -854,6 +866,44 @@ fn place_as(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Path,
     if r.is_err() { update::take_up(db, game); }
     if let (true, Ok(o)) = (unreal, &r) { crate::paks::code::brought(&*lock(db)?, &o.installed)?; }
     r
+}
+
+/// The folder in Mods that libraries go into.
+const LIBRARIES: &str = "Libraries";
+
+/// How a library other mods call (`QuickFacts::library`) goes in: as itself, whatever page it came from. Authors put one beside their mod,
+/// and with that mod's name and character it couldn't be found, and went off when the mod came on. None for everything else.
+fn as_library(db: &crate::db::Shared, game: &str, staging: &Path, meta: &InstallMeta) -> Result<Option<InstallMeta>> {
+    if !meta.setups.is_empty() || meta.goes.is_some() { return Ok(None); }
+    let facts = crate::ini::quick_facts(staging);
+    if facts.library(|_| true).is_none() { return Ok(None); }
+    let mods = { let d = lock(db)?; crate::library::list(&d, game)? };
+    let Some(space) = facts.library(|n| meta.library.as_deref() == Some(n) || crate::library::called(&mods, n, "")) else { return Ok(None) };
+    let (key, name) = (crate::ini::norm_ns(space), crate::ini::library_name(space));
+    let mut m = InstallMeta { character: None, category: Some(LIBRARIES.into()), goes_with: None, needs: Vec::new(), into_other: false, library: Some(key.clone()), ..meta.clone() };
+    // one gachamod fetched says itself whether the page is the library's own
+    let own = if meta.library.is_some() || meta.source.is_none() { true } else { crate::libraries::own_page(meta.name.as_deref().unwrap_or_default(), space) || meta.character.as_deref().is_none_or(|c| c.trim().is_empty()) };
+    if !own || m.name.as_deref().is_none_or(|n| n.trim().is_empty()) { m.name = Some(name); }
+    if !own {
+        m.notes = meta.source.as_ref().map(|s| s.url.clone()).filter(|u| !u.is_empty());
+        (m.source, m.version, m.nsfw) = (None, None, false);
+    }
+    if m.source.is_none() {
+        // the page's picture is of the mod
+        m.preview_url = None;
+        if let Some(p) = preview_in(staging) { let _ = fs::remove_file(p); }
+    }
+    // two that declare one namespace break every mod that calls it, so another copy takes the place of the one that is here
+    if m.replaces.is_none() {
+        let here = mods.iter().find(|o| o.library.is_some() && crate::ini::quick_facts(Path::new(&o.path)).spaces.iter().any(|s| crate::ini::norm_ns(s) == key));
+        if let Some(o) = here {
+            if m.source.is_none() { m.name = Some(o.name.clone()); }
+            let roots = find_roots(staging)?;
+            let same = match roots.as_slice() { [one] => { let d = lock(db)?; same_files(&d, game, &dir_of(staging, &one.key), &o.name)? } _ => None };
+            if same.is_none() { m.replaces = Some(o.id.clone()); }
+        }
+    }
+    Ok(Some(m))
 }
 
 /// Held while mods are placed (here and by .gmod imports), so two never move folders into Mods at once.
@@ -894,7 +944,9 @@ pub fn holds(db: &crate::db::Shared, game: &str, staging: &Path, meta: &InstallM
         let elsewhere = meta.character.is_none() && !crate::games::def(game).is_some_and(|g| g.paks()) && outside::sort_of(game, staging).is_some();
         return if elsewhere { Holds::Mod } else { Holds::Nothing };
     }
-    if addon::is_waiting(db, game, staging, meta) { Holds::AddOn } else { Holds::Mod }
+    // a library on a mod's page goes in after the mod
+    let beside = meta.library.is_none() && matches!(as_library(db, game, staging, meta), Ok(Some(l)) if l.source.is_none());
+    if beside || addon::is_waiting(db, game, staging, meta) { Holds::AddOn } else { Holds::Mod }
 }
 
 /// The files go over the main file of their own page, and that mod isn't here.
@@ -1568,6 +1620,7 @@ fn place_inner(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Pa
         let d = lock(db)?;
         let mods_dir = crate::games::mods_dir(&d, game)?;
         let character = meta.character.clone().filter(|c| !c.trim().is_empty()).or_else(|| {
+            if meta.library.is_some() { return None; }
             let hints: Vec<&str> = [meta.category.as_deref(), Some(base_name.as_str())].into_iter().flatten().collect();
             crate::library::infer_character(&d, game, &hints)
         });
@@ -1620,7 +1673,7 @@ fn place_inner(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Pa
         let mut sidecar = Sidecar {
             format: 1, id: String::new(), name: name.clone(), character: character.clone(), source: meta.source.clone(),
             version: meta.version.clone().filter(|v| !v.is_empty()), installed_at: crate::db::now(), nsfw: meta.nsfw,
-            variant: (in_archive > 1 && !combined).then(|| cand.key.clone()), goes: meta.goes, parent: parent.clone(), ..Default::default()
+            variant: (in_archive > 1 && !combined).then(|| cand.key.clone()), goes: meta.goes, parent: parent.clone(), notes: meta.notes.clone(), ..Default::default()
         };
         // shared settings: the sender's id (so their profiles find it), details and folder
         if let Some(s) = setup {
@@ -1714,8 +1767,9 @@ fn place_inner(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Pa
         // a removed copy of this GameBanana mod comes back: its id (so its kept options and profile places fit
         // again) and all the player made of it
         let back = if target.is_some() || removed.is_empty() || setup.is_some() { None } else {
-            let at = removed.iter().position(|r| r.name.eq_ignore_ascii_case(&name)).unwrap_or(0);
-            Some(removed.remove(at))
+            // of a page with an outfit and its weapon in two files, each takes back its own
+            let at = removed.iter().position(|r| r.name.eq_ignore_ascii_case(&name)).or_else(|| removed.iter().position(|r| !r.files().is_some_and(|f| other_part(f, &src))));
+            at.map(|at| removed.remove(at))
         };
         if let Some(r) = &back {
             sidecar.id = r.mod_id.clone();
@@ -1745,7 +1799,8 @@ fn place_inner(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Pa
             (None, None) => {
                 let parent = mods_dir.join(&group);
                 let folder = fitting(&parent, &sanitize_name(&name), &src);
-                unique_child(&parent, &format!("{DISABLED_PREFIX}{folder}"))
+                // a library shows nothing, and what calls it is broken until it is on
+                if meta.library.is_some() { unique_child(&parent, &folder) } else { unique_child(&parent, &format!("{DISABLED_PREFIX}{folder}")) }
             }
         };
 
@@ -1772,6 +1827,12 @@ fn place_inner(db: &crate::db::Shared, data_dir: &Path, game: &str, staging: &Pa
     for b in &nested.broken { notes.push(format!("Couldn't open {b}, so it was left out")); }
     if !fixes.is_empty() { notes.push(format!("This update took out {}, which had gone into the mod. Install it again if you still want it", crate::ini::oxford(&fixes, 3))); }
     Ok(InstallOutcome { installed, needs_choice: None, notes, ..Default::default() })
+}
+
+/// Both draw meshes, and none in common: another piece of what the page offers, not another version.
+fn other_part(was: &Path, now: &Path) -> bool {
+    let (a, b) = (crate::ini::quick_facts(was), crate::ini::quick_facts(now));
+    !a.draws.is_empty() && !b.draws.is_empty() && !a.draws.iter().any(|(h, _)| b.draws.iter().any(|(x, _)| x == h)) && !a.active.iter().any(|h| b.active.contains(h))
 }
 
 /// The mod of this name that has exactly the files in `dir`, each as its author made it: what gachamod wrote into the inis since doesn't
@@ -2763,6 +2824,93 @@ hash = {hash}
 
     pub(super) fn backups_of(db: &crate::db::Shared, id: &str) -> Vec<crate::backups::Backup> {
         crate::backups::list(&db.lock().unwrap(), Some("zzz"), Some(id)).unwrap()
+    }
+
+    const GLOW: &str = "namespace = GlowFX\n[Constants]\nglobal $power = 1\n[CommandListSetParams]\nx = $power\n[ShaderRegexGlow]\nshader_model = ps_5_0\n";
+    const COAT: &str = "namespace = Coat\n[TextureOverrideCoatBody]\nhash = 11112222\nib = ResourceBody\nrun = CommandList\\GlowFX\\SetParams\ndrawindexed = auto\n";
+
+    fn lib_staging(data: &Path, files: &[(&str, &str)]) -> PathBuf {
+        let s = new_staging(data).unwrap();
+        for (f, text) in files { let p = s.join(f); fs::create_dir_all(p.parent().unwrap()).unwrap(); fs::write(p, text).unwrap(); }
+        s
+    }
+
+    #[test]
+    fn a_library_from_a_mods_page_goes_in_as_itself() {
+        let t = Tmp::new("libself");
+        let data = t.0.join("data");
+        let (db, mods) = loader_db(&t.0);
+        let src = |file| Some(ModSource { site: "gamebanana".into(), mod_id: 77, file_id: Some(file), url: "https://gamebanana.com/mods/77".into(), ..Default::default() });
+        let meta = |file| InstallMeta { name: Some("Coat 1.1".into()), character: Some("Ellen Joe".into()), source: src(file), nsfw: true, preview_url: Some("https://x/y.jpg".into()), ..Default::default() };
+        let coat = place(&db, &data, "zzz", &lib_staging(&data, &[("Coat/coat.ini", COAT)]), &meta(1), &[]).unwrap().installed.remove(0);
+        assert_eq!(coat.character.as_deref(), Some("Ellen Joe"));
+        assert_eq!(crate::ini::missing_libraries(&db.lock().unwrap(), "zzz", &coat.id).unwrap(), ["GlowFX"]);
+
+        let put = || place(&db, &data, "zzz", &lib_staging(&data, &[("GlowFX/anything.ini", GLOW), (".gachamod-preview.jpg", "img")]), &meta(2), &[]).unwrap();
+        let lib = put().installed.remove(0);
+        assert_eq!((lib.name.as_str(), lib.character.as_deref(), lib.library.as_deref(), lib.enabled, lib.nsfw), ("GlowFX", None, Some("GlowFX"), true, false));
+        assert_eq!((lib.source.is_none(), lib.notes.as_deref(), lib.preview.as_deref()), (true, Some("https://gamebanana.com/mods/77"), None));
+        assert!(mods.join("Libraries/GlowFX").is_dir());
+        assert!(crate::ini::missing_libraries(&db.lock().unwrap(), "zzz", &coat.id).unwrap().is_empty());
+
+        // the mod comes on, and the library it needs stays on; a second copy never stands beside the first
+        let d = db.lock().unwrap();
+        crate::library::set_enabled(&d, "zzz", std::slice::from_ref(&coat.id), true).unwrap();
+        assert!(crate::library::get(&d, "zzz", &lib.id).unwrap().enabled);
+        drop(d);
+        assert!(put().here, "the same files again");
+        let newer = lib_staging(&data, &[("GlowFX/anything.ini", &GLOW.replace("= 1", "= 2"))]);
+        let o = place(&db, &data, "zzz", &newer, &meta(3), &[]).unwrap();
+        assert_eq!(o.installed.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), [lib.id.as_str()]);
+        assert_eq!(crate::library::scan(&db, "zzz").unwrap().iter().filter(|m| m.library.is_some()).count(), 1);
+    }
+
+    #[test]
+    fn a_skin_that_brings_its_own_library_stays_a_skin() {
+        let t = Tmp::new("libskin");
+        let data = t.0.join("data");
+        let (db, _) = loader_db(&t.0);
+        let meta = InstallMeta { name: Some("Coat".into()), character: Some("Ellen Joe".into()), ..Default::default() };
+        let m = place_all(&db, &data, "zzz", &lib_staging(&data, &[("Coat/coat.ini", COAT), ("Coat/fx/glow.ini", GLOW)]), &meta).unwrap().installed.remove(0);
+        assert_eq!((m.name.as_str(), m.character.as_deref(), m.library), ("Coat", Some("Ellen Joe"), None));
+        // nobody calls this one, so nothing says it is a library
+        let alone = place(&db, &data, "zzz", &lib_staging(&data, &[("Hud/hud.ini", "namespace = MyHud\n[CommandListDraw]\nx = 1\n[Present]\nrun = CommandListDraw\n")]), &InstallMeta { name: Some("Hud".into()), ..Default::default() }, &[]).unwrap().installed.remove(0);
+        assert_eq!((alone.name.as_str(), alone.library), ("Hud", None));
+    }
+
+    #[test]
+    fn an_older_library_named_after_its_mod_gets_its_own_name() {
+        let t = Tmp::new("libname");
+        let (db, mods) = loader_db(&t.0);
+        let side = |id: &str, file: u64| format!(r#"{{"format":1,"id":"{}","name":"Coat 1.1","character":"Ellen Joe","source":{{"site":"gamebanana","modId":77,"fileId":{file},"url":"https://gamebanana.com/mods/77"}},"installedAt":5,"preview":"preview.jpg"}}"#, id.repeat(32));
+        for (dir, ini, id, file) in [("Coat 1.1", COAT, "a", 1), ("Coat 1.1 (2)", GLOW, "b", 2)] {
+            let p = mods.join("Ellen Joe").join(dir);
+            fs::create_dir_all(&p).unwrap();
+            fs::write(p.join("x.ini"), ini).unwrap();
+            fs::write(p.join("preview.jpg"), "img").unwrap();
+            fs::write(p.join(".gachamod.json"), side(id, file)).unwrap();
+        }
+        for _ in 0..2 {
+            let all = crate::library::scan(&db, "zzz").unwrap();
+            let get = |id: &str| all.iter().find(|m| m.id == id.repeat(32)).unwrap();
+            assert_eq!((get("a").name.as_str(), get("a").character.as_deref(), get("a").library.is_none()), ("Coat 1.1", Some("Ellen Joe"), true));
+            let l = get("b");
+            assert_eq!((l.name.as_str(), l.character.as_deref(), l.library.as_deref(), l.source.is_none(), l.notes.as_deref()), ("GlowFX", None, Some("GlowFX"), true, Some("https://gamebanana.com/mods/77")));
+        }
+    }
+
+    #[test]
+    fn a_removed_outfit_does_not_come_back_as_its_shield() {
+        let t = Tmp::new("pieces");
+        let data = t.0.join("data");
+        let (db, _) = loader_db(&t.0);
+        let ini = |hash: &str| format!("[TextureOverrideX]\nhash = {hash}\nib = ResourceX\ndrawindexed = auto\n");
+        let put = |name: &str, hash: &str, file| place(&db, &data, "zzz", &lib_staging(&data, &[("M/m.ini", &ini(hash)), ("M/X.ib", hash)]), &InstallMeta {
+            name: Some(name.into()), character: Some("Ellen Joe".into()), source: Some(ModSource { site: "gamebanana".into(), mod_id: 88, file_id: Some(file), ..Default::default() }), ..Default::default() }, &[]).unwrap().installed.remove(0);
+        let maid = put("Maid", "11112222", 1);
+        crate::library::remove(&db.lock().unwrap(), &data, "zzz", std::slice::from_ref(&maid.id), "removed").unwrap();
+        assert_ne!(put("Shield", "33334444", 2).id, maid.id);
+        assert_eq!(put("Maid, new name", "11112222", 3).id, maid.id);
     }
 
     #[test]

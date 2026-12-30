@@ -219,7 +219,7 @@ fn store(db: &Db, id: i64, game: &str, states: bool) -> Result<()> {
 /// A line in the log when the library doesn't show what the profile in use lists. The list stands.
 fn note_difference(db: &Db, id: i64, game: &str, mods: &[crate::model::ModEntry]) -> Result<()> {
     let listed = rows(db, id)?.mods.into_iter().map(|m| (m.mod_id, m.enabled)).collect::<HashMap<_, _>>();
-    let names = |on: bool| mods.iter().filter(|m| m.enabled == on && listed.get(&m.id) == Some(&!on) && !(on && crate::live::stays_for_live(db, game, m))).map(|m| m.name.as_str()).collect::<Vec<_>>();
+    let names = |on: bool| mods.iter().filter(|m| m.enabled == on && listed.get(&m.id) == Some(&!on) && !(on && crate::live::stays_for(db, game, m, |o| listed.get(o) == Some(&true)))).map(|m| m.name.as_str()).collect::<Vec<_>>();
     let (on, off) = (names(true), names(false));
     if !on.is_empty() || !off.is_empty() {
         crate::logs::warn(format!("{game}: profile {id} keeps its list, the library shows something else: on {}, off {}", ini::oxford(&on, 12), ini::oxford(&off, 12)));
@@ -495,8 +495,8 @@ fn apply_rows(db: &Db, id: i64, game: &str, running: bool) -> Result<ModChange> 
 
 // ── libraries (RabbitFX, ORFix) in a profile ──
 
-/// The libraries the player turned off in this profile while mods in it use them. Any other library that live mods use
-/// stays on through a switch (`live::stays_for_live`).
+/// The libraries the player turned off in this profile while mods in it use them. Any other library that they or live mods use
+/// stays on through a switch (`live::stays_for`).
 fn without(db: &Db, id: i64) -> Vec<String> { db.setting_json(&without_key(id)).ok().flatten().unwrap_or_default() }
 fn without_key(id: i64) -> String { format!("profile.{id}.withoutLibraries") }
 
@@ -522,23 +522,23 @@ pub(crate) fn note_choice_now(db: &Db, game: &str, ids: &[String], on: bool) {
     if let Ok(Some(id)) = active_id(db, game) { let _ = note_choice(db, id, ids, on); }
 }
 
-/// A library that stays on in a profile whatever its list says, and how many live mods use it.
+/// A library that stays on in a profile whatever its list says, and how many mods use it.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct StaysOn { pub mod_id: String, pub name: String, pub used_by: u32 }
 
-/// The libraries that stay on in this profile because mods that switch in game use them, for its page.
+/// The libraries that stay on in this profile because its mods use them, or ones that switch in game, for its page.
 pub fn stays_on(shared: &crate::db::Shared, id: i64) -> Result<Vec<StaysOn>> {
-    let (mods, live, off) = {
+    let (mods, live, off, on) = {
         let db = shared.lock().map_err(|_| Error::Db("The local database is stuck after an earlier error. Restart gachamod".into()))?;
         let p = get(&db, id)?;
-        (library::list(&db, &p.game)?, crate::live::groups_by_mod(&db, &p.game), without(&db, id))
+        (library::list(&db, &p.game)?, crate::live::groups_by_mod(&db, &p.game), without(&db, id), members(&db, id)?.into_iter().collect::<std::collections::HashSet<String>>())
     };
     // the inis are read without the database
     let mut out = Vec::new();
     for m in mods.iter().filter(|m| m.ini_count > 0 && !off.contains(&m.id)) {
         let Some(names) = crate::live::library_names(m) else { continue };
-        let used_by = mods.iter().filter(|o| live.contains_key(&o.id) && crate::live::uses(o, &names)).count() as u32;
+        let used_by = mods.iter().filter(|o| o.id != m.id && (live.contains_key(&o.id) || on.contains(&o.id)) && crate::live::uses(o, &names)).count() as u32;
         if used_by > 0 { out.push(StaysOn { mod_id: m.id.clone(), name: m.name.clone(), used_by }); }
     }
     Ok(out)
@@ -567,7 +567,7 @@ fn apply_mods(db: &Db, id: i64, game: &str) -> Result<ModChange> {
         if library::is_imm_rel(&m.rel_path) { continue; }
         let want = rows.get(&m.id).copied().unwrap_or(false);
         if want == m.enabled { continue; }
-        if want { ons.push((m.id, true)); } else if without(db, id).contains(&m.id) || !crate::live::stays_for_live(db, game, &m) { offs.push((m.id, false)); }
+        if want { ons.push((m.id, true)); } else if without(db, id).contains(&m.id) || !crate::live::stays_for(db, game, &m, |o| rows.get(o) == Some(&true)) { offs.push((m.id, false)); }
     }
     offs.extend(ons);
     // the renames are the long part; the values after them are quick
@@ -1374,6 +1374,25 @@ hash = 0011aabb
         activate(&d, home).unwrap();
         assert!(t.mods.join("Gamma").is_dir(), "back on in Home");
         assert_eq!(members(&d, home).unwrap().len(), m.len() + 1);
+    }
+
+    #[test]
+    fn a_library_stays_on_where_a_mod_calls_it() {
+        let (t, db, m) = tree("library", &["Alpha", "Beta"]);
+        let put = |mod_: &str, text: &str| { std::fs::create_dir_all(t.mods.join(mod_)).unwrap(); std::fs::write(t.mods.join(mod_).join("mod.ini"), text).unwrap(); };
+        put("Alpha", "[TextureOverrideBody]\nhash = 0011aabb\nib = ResourceBody\nrun = CommandList\\GlowFX\\Clear\n");
+        let make = |name: &str, on: &str| { let d = db.lock().unwrap(); create_with(&d, "zzz", name, &m.iter().map(|x| (x.clone(), x == on)).collect()).unwrap().id };
+        let (with, without) = (make("With", &m[0]), make("Without", &m[1]));
+        // it came after both profiles were made, so neither lists it
+        put("GlowFX", "namespace = GlowFX\n[CommandListClear]\nx = 0\n");
+        let lib = library::scan(&db, "zzz").unwrap().into_iter().find(|x| x.library.is_some()).unwrap();
+        assert_eq!((lib.name.as_str(), lib.library.as_deref()), ("GlowFX", Some("GlowFX")));
+        activate(&db.lock().unwrap(), with).unwrap();
+        assert!(t.mods.join("GlowFX").is_dir(), "Alpha is on here and calls it");
+        assert_eq!(stays_on(&db, with).unwrap().iter().map(|s| (s.name.as_str(), s.used_by)).collect::<Vec<_>>(), [("GlowFX", 1)]);
+        activate(&db.lock().unwrap(), without).unwrap();
+        assert!(t.mods.join("DISABLED GlowFX").is_dir(), "nothing that is on calls it");
+        assert!(stays_on(&db, without).unwrap().is_empty());
     }
 
     #[test]

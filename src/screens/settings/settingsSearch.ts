@@ -20,6 +20,7 @@ import { nameSettingRows } from "../../lib/where";
 import { menuTestShown } from "../ingame/data";
 import { runsHere } from "../../lib/platform";
 import { CAN_TEST, testingOn } from "../../lib/testing";
+import { copyShareCode, pasteShareCode } from "../modtools/shareCode";
 
 
 /** Search words for "Mods from other managers": the names people know their old manager by. */
@@ -356,6 +357,12 @@ registerCommands("settings", () => {
     const packs = settingsWhere("packs");
     list.push({ id: "act:import-pack", title: shown(t("Import a .gmod")), section: "Actions", icon: "import", where: packs,
       keywords: "import open gachamod pack file shared friend add mods profiles", run: () => void importPack() });
+    list.push({ id: "act:paste-code", title: shown(t("Paste share code")), section: "Actions", icon: "paste", where: packs,
+      keywords: "sharecode share code paste clipboard import friend add mods profiles", run: () => void pasteShareCode() });
+    if (g.modCount > 0) {
+      list.push({ id: "act:copy-code", title: shown(t("Copy share code")), section: "Actions", icon: "link", where: packs,
+        keywords: "sharecode share code copy clipboard export send friend library mods profiles", run: () => void copyShareCode({ game: g.id, scope: "game" }) });
+    }
     if (g.modCount > 0) {
       list.push({ id: "act:share", title: t("Share {game} library", { game: gameShort(g) }), section: "Actions", icon: "share", hint: ".gmod", where: packs,
         keywords: "export share send friend backup gachamod pack links library mods profiles", run: () => emitApp({ type: "export-pack", game: g.id, scope: "game" }) });

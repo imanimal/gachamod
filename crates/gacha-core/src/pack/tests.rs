@@ -320,6 +320,88 @@ fn importing_a_link_list_queues_downloads_that_set_up_like_the_sender() {
 }
 
 #[test]
+fn a_share_code_brings_the_same_as_a_file_of_links() {
+    let a = env("code-send");
+    let (linked, _) = sender(&a);
+    let req = ExportRequest { game: "zzz".into(), scope: "game".into(), include_vars: true, ..Default::default() };
+    let c = code::make(&a.db, &req).unwrap();
+    assert_eq!((c.mods, c.unlinked, c.profiles), (1, 1, 1));
+    assert_eq!(c.unlinked_names, vec!["Homemade".to_string()]);
+    assert!(c.code.starts_with(code::PREFIX) && c.code[code::PREFIX.len()..].chars().all(|x| x.is_ascii_alphanumeric() || x == '+' || x == '/'), "{}", c.code);
+
+    let b = env("code-receive");
+    // copied out of a chat: words around it, and lines it was broken into
+    let (head, tail) = c.code.split_at(60);
+    let (mid, end) = tail.split_at(70);
+    for text in [c.code.clone(), format!("try mine `{}` it's good", c.code), format!("{head}\r\n{mid}\n  {end}\nthanks a lot"), format!("> {}.", c.code)] {
+        let file = code::open(&b.root.join("data"), &text).unwrap_or_else(|e| panic!("{e}: {text}"));
+        let pv = inspect(&lock(&b.db), &file).unwrap();
+        assert_eq!((pv.mods.len(), pv.profiles.len()), (2, 1));
+    }
+    let file = code::open(&b.root.join("data"), &c.code).unwrap();
+    let r = import_test(&b, &file, "skip", true);
+    assert_eq!(r.downloads.len(), 1, "{:?}", r.notes);
+    let q = &r.downloads[0];
+    assert_eq!((q.gb_mod_id, q.file_id), (555, 777));
+    assert_eq!(q.meta.source.as_ref().unwrap().url, "https://gamebanana.com/mods/555");
+    let s = &q.meta.setups[0];
+    assert_eq!((&s.sidecar.id, s.vars[0].value.as_str()), (&linked, "1"));
+    assert!(matches!(&s.keys[..], [KeyChange::Set { value, .. }] if value == "VK_F6"), "{:?}", s.keys);
+}
+
+#[test]
+fn a_code_somebody_else_wrote_brings_no_paths_or_servers() {
+    use base64::Engine;
+    let e = env("code-hostile");
+    let far = r"\\evil\share\x.png";
+    let mut source = gb(555, 777);
+    source.url = far.into();
+    let sidecar = Sidecar { id: "e".repeat(32), name: "Bad".into(), source: Some(source), preview: Some(far.into()), custom_preview: Some(far.into()), preview_backups: vec![far.into()], ..Default::default() };
+    let pm = PackedMod { dir: "mods/0".into(), picture: far.into(), rel_path: "Bad".into(), sidecar, ..Default::default() };
+    let pp = PackedProfile { name: "Bad".into(), banner: Some(far.into()), icon: Some(format!("img:{far}")), mods: vec![SnapshotMod { mod_id: "e".repeat(32), enabled: true }], ..Default::default() };
+    let m = Manifest { format: FORMAT, games: vec![GamePart { game: "zzz".into(), mods: vec![pm], profiles: vec![pp] }], ..Default::default() };
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+    z.write_all(&serde_json::to_vec(&m).unwrap()).unwrap();
+    let text = format!("{}{}", code::PREFIX, base64::engine::general_purpose::STANDARD_NO_PAD.encode(z.finish().unwrap()));
+
+    let file = code::open(&e.root.join("data"), &text).unwrap();
+    let mut z = open_zip(&file).unwrap();
+    assert_eq!(entry_names(&mut z).len(), 1);
+    let mut list = String::new();
+    z.by_name(MANIFEST).unwrap().read_to_string(&mut list).unwrap();
+    assert!(!list.contains("evil"), "{list}");
+    let r = import_test(&e, &file, "skip", true);
+    assert_eq!(r.downloads.len(), 1, "{:?}", r.notes);
+    assert!(!format!("{:?}", r.downloads[0]).contains("evil"));
+    let pid = r.profile_id.unwrap();
+    let p = profiles::get(&lock(&e.db), pid).unwrap();
+    assert_eq!((p.banner, p.icon), (None, None));
+}
+
+#[test]
+fn a_code_that_is_cut_off_or_isnt_one_is_refused() {
+    let a = env("code-bad");
+    sender(&a);
+    let c = code::make(&a.db, &ExportRequest { game: "zzz".into(), scope: "game".into(), ..Default::default() }).unwrap();
+    let data = a.root.join("data");
+    let said = |text: &str| code::open(&data, text).unwrap_err().to_string();
+    assert!(said("hello").contains("no share code"));
+    assert!(said(&c.code[..c.code.len() / 2]).contains("isn't complete"));
+    assert!(said(&c.code[..c.code.len() - 3]).contains("isn't complete"));
+    assert!(said("GM1-").contains("isn't complete"));
+    let mut changed = c.code.clone().into_bytes();
+    let at = changed.len() / 2;
+    changed[at] = if changed[at] == b'A' { b'B' } else { b'A' };
+    assert!(said(&String::from_utf8(changed).unwrap()).contains("isn't complete"));
+    // only mods without a link: nothing a code could bring
+    let e = env("code-local");
+    make_mod(&e.mods.join("Homemade"), &"d".repeat(32), "Homemade", None);
+    library::scan(&e.db, "zzz").unwrap();
+    let err = code::make(&e.db, &ExportRequest { game: "zzz".into(), mod_ids: vec!["d".repeat(32)], ..Default::default() }).unwrap_err().to_string();
+    assert!(err.contains("GameBanana link"), "{err}");
+}
+
+#[test]
 fn several_mods_from_one_archive_need_one_download_and_no_question() {
     let mk = |id: &str, variant: Option<&str>, inis: &[&str]| PackedMod {
         sidecar: Sidecar { id: id.repeat(32), name: format!("Mod {id}"), source: Some(gb(9, 10)), variant: variant.map(String::from), ..Default::default() },

@@ -7,14 +7,13 @@ vi.mock("../../ui/kit", () => ({}));
 vi.mock("../../ui/toast", () => ({}));
 vi.mock("../../lib/api", () => ({}));
 vi.mock("../fixes/fixes.css", () => ({}));
-const { libraryFrom } = await import("./libraries");
+const { withXxmi } = await import("./libraries");
 const { iniNames } = await import("./PickRows");
 
 describe("a library a mod needs", () => {
-  it("has its own page in each game, or comes with XXMI, and is never guessed", () => {
-    expect(["zzz", "hsr", "ww", "ef"].map((g) => libraryFrom(g, "RabbitFX"))).toEqual([{ page: 531649 }, { page: 608041 }, { page: 527815 }, { page: 651557 }]);
-    expect([libraryFrom("gi", "ORFix"), libraryFrom("gi", "TexFX"), libraryFrom("zzz", "SlotFix")]).toEqual(["xxmi", "xxmi", "xxmi"]);
-    expect([libraryFrom("gi", "RabbitFX"), libraryFrom("zzz", "HairFX"), libraryFrom("zzz", null)]).toEqual([null, null, null]);
+  it("comes with XXMI only in the games whose package has it", () => {
+    expect([withXxmi("gi", "ORFix"), withXxmi("gi", "TexFX"), withXxmi("zzz", "SlotFix")]).toEqual([true, true, true]);
+    expect([withXxmi("zzz", "RabbitFX"), withXxmi("zzz", "ORFix"), withXxmi("zzz", null)]).toEqual([false, false, false]);
   });
 });
 

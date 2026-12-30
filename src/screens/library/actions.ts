@@ -1,6 +1,7 @@
 // What can be done to installed mods, for every place that shows them (the grid, the bulk bar, the right-click menu,
 // the details drawer): each change goes to the backend, reaches every screen through publish(), and records an Undo
 // step. Owner: LIBRARY area.
+import { characterFolder } from "./folders";
 import { errorText, library, modKeys, profiles, shell, type Backup, type GameId, type ModChange, type ModEntry, type Profile, type ToolLink } from "../../lib/api";
 import { keysChanged, recordBackups, recordEdit } from "../../ui/KeyEditor";
 import type { MetaPatch } from "../../lib/api/library";
@@ -302,6 +303,11 @@ export function exportMods(game: GameId, list: ModEntry[]) {
 }
 
 export function openFolder(m: ModEntry) { shell.openPath(m.path).catch(fail); }
+/** A character's own folder in Mods. `mods`: all of the game's. */
+export function openCharacterFolder(mods: ModEntry[], name: string) {
+  const at = characterFolder(mods, name);
+  if (at) shell.openPath(at).catch(fail);
+}
 /** The mod's page, here in Browse. */
 export function openModPage(m: ModEntry) {
   if (!m.source) return;

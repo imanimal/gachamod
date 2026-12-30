@@ -38,6 +38,7 @@ import { modsPlaceOf } from "../library/reveal";
 import { ModsNotices } from "../library/ModsNotices";
 import { byUid, forgetUid, importOwned, looksLikeExport, saveOwned, savedUid, setOwned, toggleOwned, useOwned, type OwnedSource } from "./owned";
 import { TILE_SIZES, rosterOrder, rosterViewPref, useCharacterListState, type RosterChar, type RosterSort } from "./roster";
+import { copyShareCode, pasteShareCode } from "../modtools/shareCode";
 import "./characters.css";
 
 // the search box keeps its text when you come back from a character's page, or with Back from another screen
@@ -339,6 +340,10 @@ function RosterMore({ game, ownedOnly, setOwnedOnly }: { game: GameId; ownedOnly
       onClick: () => emitApp({ type: "export-pack", game, scope: "game" }) },
     withMods.length > 1 && { label: t("Share every game"), icon: "share", title: t("Mods and profiles for {games}", { games: withMods.map((x) => gameShort(x)).join(", ") }),
       onClick: () => emitApp({ type: "export-pack", game, scope: "all" }) },
+    g && { label: t("Copy share code"), icon: "link", disabled: !g.modCount,
+      title: g.modCount ? t("A line of text with links and your settings, to paste in a chat") : t("This game has no mods to share yet"),
+      onClick: () => void copyShareCode({ game, scope: "game" }) },
+    { label: t("Paste share code"), icon: "paste", title: t("Add the mods and profiles from a share code you copied"), onClick: () => void pasteShareCode() },
     { label: t("Import a .gmod"), icon: "import", title: t("Add the mods and profiles from a .gmod file someone shared"), onClick: () => void importPack() },
     "-",
     { label: t("Show only owned {noun}", { noun }), checked: ownedOnly, title: t("Mark one as owned with O or the right-click menu"), onClick: () => setOwnedOnly(!ownedOnly) },

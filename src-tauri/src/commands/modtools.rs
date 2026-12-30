@@ -246,6 +246,31 @@ pub async fn pack_copy(app: tauri::AppHandle, path: String) -> Result<()> {
     crate::drag::copy_files(&app, vec![p]).await
 }
 
+/// The share code for these mods or this profile. `copy`: onto the clipboard too (Windows).
+#[tauri::command]
+pub async fn pack_code_make(window: tauri::WebviewWindow, st: State<'_, AppState>, req: ExportRequest, copy: bool) -> Result<pack::code::ShareCode> {
+    let db = st.db.clone();
+    let made = blocking_job("pack_code_make", move || pack::code::make(&db, &req)).await?;
+    #[cfg(windows)]
+    if copy {
+        let owner = window.hwnd().map_err(|_| gacha_core::Error::Conflict("Couldn't copy to the clipboard".into()))?.0 as isize;
+        pack::code::set_clipboard_text(owner, &made.code)?;
+    }
+    #[cfg(not(windows))]
+    let _ = (window, copy);
+    Ok(made)
+}
+
+/// The code on the clipboard (or in `text`) as a .gmod file, for the import window. The clipboard itself stays here.
+#[tauri::command]
+pub async fn pack_code_open(st: State<'_, AppState>, text: Option<String>) -> Result<String> {
+    let data = st.data_dir.clone();
+    blocking(move || {
+        let text = match text { Some(t) => t, None => pack::code::clipboard_text()? };
+        Ok(pack::code::open(&data, &text)?.to_string_lossy().into_owned())
+    }).await
+}
+
 /// Mods in the file as links go to the download queue, each carrying how to set it up.
 #[tauri::command]
 pub async fn pack_import(app: tauri::AppHandle, st: State<'_, AppState>, path: String, opts: ImportOptions) -> Result<ImportResult> {

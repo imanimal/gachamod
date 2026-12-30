@@ -252,8 +252,10 @@ export interface LibIndex {
   names: string[];
   /** Installed mods without a page that have a picture to know it by (findPage.ts). */
   loose: ModEntry[];
+  /** Installed mods without a GameBanana mod of their own, by the page in their notes (a library from a tool's page). */
+  noted: Map<string, ModEntry>;
 }
-const EMPTY: LibIndex = { byMod: new Map(), archived: new Map(), chars: new Map(), names: [], loose: [] };
+const EMPTY: LibIndex = { byMod: new Map(), archived: new Map(), chars: new Map(), names: [], loose: [], noted: new Map() };
 const bareName = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 /** The installed copies of a mod another one needs, by its page. `known`: one is here by its name, without a link to that page (the core
  *  goes by both too, install.rs `say_needed`). */
@@ -298,7 +300,7 @@ async function readLib(game: GameId) {
     const id = a?.source?.modId;
     if (id && !byMod.has(id) && !archived.has(id)) archived.set(id, a);
   }
-  libs.set(game, { byMod, archived, chars, names: lib.map((e) => bareName(e.name)), loose: lib.filter((e) => !e.source && !!e.preview) });
+  libs.set(game, { byMod, archived, chars, names: lib.map((e) => bareName(e.name)), loose: lib.filter((e) => !e.source && !!e.preview), noted: new Map(lib.flatMap((e) => (!e.source && e.notes ? [[e.notes, e] as const] : []))) });
   libSubs.forEach((f) => f());
 }
 

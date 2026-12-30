@@ -192,6 +192,43 @@ pub struct ModProblems {
 #[serde(rename_all = "camelCase")]
 pub struct HashHit { pub mod_id: String, pub name: String, pub ini: String, pub section: String, pub enabled: bool }
 
+/// Which part of a buffer a section takes (`match_first_index`, `match_index_count`); None: any. Endfield keeps many
+/// meshes in one buffer, so two mods can name the same hash and never take the same draw.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Span { first: Option<u32>, count: Option<u32> }
+
+impl Span {
+    fn meets(self, o: Span) -> bool {
+        let one = |a: Option<u32>, b: Option<u32>| a.zip(b).is_none_or(|(a, b)| a == b);
+        one(self.first, o.first) && one(self.count, o.count)
+    }
+}
+
+/// The hashes a mod's sections change something on, each with the parts they take.
+pub type Spans = BTreeMap<String, BTreeSet<Span>>;
+
+/// Whether two mods' sections for `hash` can take the same draw.
+pub(crate) fn meet(a: &Spans, b: &Spans, hash: &str) -> bool {
+    match (a.get(hash), b.get(hash)) {
+        (Some(a), Some(b)) => a.iter().any(|x| b.iter().any(|y| x.meets(*y))),
+        _ => true,
+    }
+}
+
+/// The mods with sections for `hash` (`holders`), split into those that can take the same draws.
+pub(crate) fn rival_groups(holders: Vec<usize>, hash: &str, spans: &[Spans]) -> Vec<Vec<usize>> {
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    for i in holders {
+        let (near, far): (Vec<_>, Vec<_>) = out.into_iter().partition(|g| g.iter().any(|&j| meet(&spans[i], &spans[j], hash)));
+        let mut joined = near.concat();
+        joined.push(i);
+        joined.sort_unstable();
+        out = far;
+        out.push(joined);
+    }
+    out
+}
+
 /// Cheap facts the library scan stores for each mod.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -201,6 +238,9 @@ pub struct QuickFacts {
     pub hashes: Vec<String>,
     /// The hashes of sections that change something (not just `hash` and `match_*` lines). Conflicts count these.
     pub active: Vec<String>,
+    /// `active`, with the parts of each buffer its sections take.
+    #[serde(skip)]
+    pub spans: Spans,
     /// The meshes it draws itself: hash and `match_first_index` ("" for the whole mesh), which tells the pieces of one
     /// mesh apart.
     #[serde(skip)]
@@ -220,6 +260,33 @@ pub struct QuickFacts {
     /// What they need from elsewhere (`paks::checks::leans`).
     #[serde(skip)]
     pub needs: Vec<String>,
+    /// The namespaces its inis declare, as written, and the ones of others they call into (`norm_ns`).
+    #[serde(skip)]
+    pub spaces: Vec<String>,
+    #[serde(skip)]
+    pub calls: Vec<String>,
+}
+
+impl QuickFacts {
+    /// The namespace this is a library for other mods under, when it is one: it declares one that is `used`, and it draws no
+    /// mesh and swaps no texture itself. (A skin that brings its own copy of RabbitFX draws.) Held against 32,848 real files:
+    /// every one this picks holds RabbitFX, TexFX, a health bar or the like.
+    pub(crate) fn library(&self, used: impl Fn(&str) -> bool) -> Option<&str> {
+        if self.paks || !self.draws.is_empty() || !self.swaps.is_empty() { return None; }
+        let mine = |known: bool| self.spaces.iter().filter(|s| { let n = norm_ns(s); known_library(&n) == known && (known || used(&n)) }).min_by_key(|s| s.len());
+        mine(true).or_else(|| mine(false)).map(String::as_str)
+    }
+}
+
+/// A namespace (`norm_ns`) that is a library's, whoever uses it.
+pub(crate) fn known_library(ns: &str) -> bool {
+    const LIBS: [&str; 8] = ["orfix", "rabbitfx", "slotfix", "healthbar", "texfx", "global\\", "offsetfix", "skinfix"];
+    LIBS.iter().any(|x| ns.contains(x))
+}
+
+/// A namespace (`norm_ns`) of the mod loader itself: "zzmi", "wwmiv1", "gimi\x".
+fn loaders_own(ns: &str) -> bool {
+    ["gimi", "srmi", "wwmi", "zzmi", "efmi", "himi"].iter().any(|c| ns.strip_prefix(c).is_some_and(|r| r.trim_start_matches('v').trim_start_matches(|c: char| c.is_ascii_digit()).is_empty() || r.starts_with('\\')))
 }
 
 // ── reading text ──
@@ -298,9 +365,9 @@ fn norm_hash(v: &str) -> Option<String> {
 
 fn is_override(lower: &str) -> bool { lower.starts_with("textureoverride") || lower.starts_with("shaderoverride") }
 
-/// The cheap part of one ini that the scan needs. `hashes` is (section, hash, does something).
+/// The cheap part of one ini that the scan needs. `hashes` is (section, hash, does something, the part it takes).
 #[derive(Debug, Default)]
-struct IniFacts { has_keys: bool, hashes: Vec<(String, String, bool)>, namespace: Option<String>, draws: Vec<(String, String)>, swaps: Vec<String>, fixed: bool }
+struct IniFacts { has_keys: bool, hashes: Vec<(String, String, bool, Span)>, namespace: Option<String>, calls: Vec<String>, draws: Vec<(String, String)>, swaps: Vec<String>, fixed: bool }
 
 /// An override that only names a hash (and how it matches) changes nothing in game. Some mods carry a block of them
 /// for other characters, which would otherwise look like conflicts with every mod that has the same block.
@@ -328,13 +395,16 @@ fn puts_on_screen<'a>(s: &'a Sec, lists: &HashMap<&'a str, &'a Sec>, seen: &mut 
 }
 
 fn facts_of(ini: &Ini) -> IniFacts {
-    let mut f = IniFacts { namespace: namespace_of(ini), ..Default::default() };
+    let mut f = IniFacts { namespace: namespace_of(ini), calls: namespace_refs(ini, false).into_iter().map(|(ns, _)| norm_ns(&ns)).collect(), ..Default::default() };
     let lists: HashMap<&str, &Sec> = ini.sections.iter().filter(|s| s.lower.starts_with("commandlist")).map(|s| (s.lower.as_str(), s)).collect();
     for s in &ini.sections {
         if s.lower.starts_with("key") && s.first("key").is_some_and(|k| !k.is_empty()) { f.has_keys = true; }
         if is_override(&s.lower) {
             let live = does_something(s);
-            for h in s.get("hash").filter_map(norm_hash) { f.hashes.push((s.name.clone(), h, live)); }
+            // one that isn't a plain number ("> 100") can take any
+            let number = |k| s.first(k).and_then(|v| v.trim().parse().ok());
+            let span = Span { first: number("match_first_index"), count: number("match_index_count") };
+            for h in s.get("hash").filter_map(norm_hash) { f.hashes.push((s.name.clone(), h, live, span)); }
         }
         // a shader is no mesh: many things on screen are drawn with the same one
         if s.lower.starts_with("textureoverride") {
@@ -356,7 +426,7 @@ fn parts_by_hash(mod_dir: &Path) -> HashMap<String, Vec<String>> {
     for (id, name) in crate::paks::checks::names_in(mod_dir) { out.entry(id).or_default().push(name); }
     for (path, _) in mod_inis(mod_dir) {
         let Some(f) = cached_facts(&path) else { continue };
-        for (sec, h, live) in &f.hashes {
+        for (sec, h, live, _) in &f.hashes {
             if !live { continue; }
             let lower = sec.to_ascii_lowercase();
             let name = if lower.starts_with("textureoverride") { &sec["textureoverride".len()..] }
@@ -474,7 +544,8 @@ fn with_sets<'a>(mut f: QuickFacts, code: BTreeSet<String>, sets: impl Iterator<
     }
     needs.retain(|n: &String| !ids.iter().any(|i: &String| i.starts_with(n.as_str())));
     // an ini beside them is the mod's own settings file, which the game never sees as one of its mods' inis
-    if !count.is_empty() { f = QuickFacts { ini_count: count.len() as u32, active: ids.into_iter().collect(), main: main.into_iter().collect(), needs: needs.into_iter().collect(), swaps, paks: true, ..Default::default() }; }
+    let spans = ids.iter().map(|i| (i.clone(), BTreeSet::from([Span::default()]))).collect();
+    if !count.is_empty() { f = QuickFacts { ini_count: count.len() as u32, spans, active: ids.into_iter().collect(), main: main.into_iter().collect(), needs: needs.into_iter().collect(), swaps, paks: true, ..Default::default() }; }
     f
 }
 
@@ -490,19 +561,27 @@ fn add_up(inis: impl Iterator<Item = Option<Arc<IniFacts>>>) -> QuickFacts {
     let (mut hashes, mut active) = (BTreeSet::new(), BTreeSet::new());
     let (mut draws, mut swaps) = (BTreeSet::new(), BTreeSet::new());
     let (mut ini_count, mut has_keys, mut fixed) = (0, false, false);
+    let mut spans = Spans::new();
+    let (mut spaces, mut calls) = (BTreeSet::new(), BTreeSet::new());
     for f in inis {
         ini_count += 1;
         let Some(f) = f else { continue };
+        spaces.extend(f.namespace.clone());
+        calls.extend(f.calls.iter().cloned());
         has_keys |= f.has_keys;
         fixed |= f.fixed;
-        hashes.extend(f.hashes.iter().map(|(_, h, _)| h.clone()));
-        active.extend(f.hashes.iter().filter(|(_, _, live)| *live).map(|(_, h, _)| h.clone()));
+        hashes.extend(f.hashes.iter().map(|(_, h, ..)| h.clone()));
+        for (_, h, _, span) in f.hashes.iter().filter(|(_, _, live, _)| *live) {
+            active.insert(h.clone());
+            spans.entry(h.clone()).or_default().insert(*span);
+        }
         draws.extend(f.draws.iter().cloned());
         swaps.extend(f.swaps.iter().cloned());
     }
+    for s in &spaces { calls.remove(&norm_ns(s)); }
     QuickFacts {
-        ini_count, has_keys, hashes: hashes.into_iter().collect(), active: active.into_iter().collect(),
-        draws: draws.into_iter().collect(), swaps: swaps.into_iter().collect(), fixed, ..Default::default()
+        ini_count, has_keys, hashes: hashes.into_iter().collect(), active: active.into_iter().collect(), spans,
+        draws: draws.into_iter().collect(), swaps: swaps.into_iter().collect(), fixed, spaces: spaces.into_iter().collect(), calls: calls.into_iter().collect(), ..Default::default()
     }
 }
 
@@ -586,6 +665,8 @@ fn key_label(token: &str) -> String {
     if name.chars().count() == 1 { return name.to_string(); }
     if let Some(n) = name.strip_prefix("NUMPAD") { if n.len() == 1 { return format!("Num {n}"); } }
     if let Some(n) = name.strip_prefix('F') { if n.parse::<u32>().is_ok_and(|n| (1..=24).contains(&n)) { return name.to_string(); } }
+    // punctuation is named as this keyboard prints it
+    if let Some(printed) = crate::keys::printed(name) { return printed; }
     let fixed = match name {
         "UP" => "Up", "DOWN" => "Down", "LEFT" => "Left", "RIGHT" => "Right",
         "OEM_1" => ";", "OEM_2" => "/", "OEM_3" => "`", "OEM_4" => "[", "OEM_5" => "\\", "OEM_6" => "]", "OEM_7" => "'",
@@ -1564,7 +1645,7 @@ fn namespace_refs(ini: &Ini, reads: bool) -> Vec<(String, String)> {
     for l in ini.sections.iter().flat_map(|s| &s.lines) {
         let cond = ["if ", "elif ", "else if "].iter().any(|p| l.lkey.starts_with(p));
         let key = (!reads || cond).then_some(l.lkey.as_str());
-        for tok in [key, l.value.as_deref()].into_iter().flatten().flat_map(|t| t.split(|c: char| c.is_whitespace() || "=,()!&|<>+*/;\"".contains(c))) {
+        for tok in [key, l.value.as_deref()].into_iter().flatten().filter(|t| t.contains('\\')).flat_map(|t| t.split(|c: char| c.is_whitespace() || "=,()!&|<>+*/;\"".contains(c))) {
             let lower = tok.to_ascii_lowercase();
             let rest = if let Some(r) = tok.strip_prefix("$\\") { r } else if ["commandlist\\", "resource\\", "customshader\\"].iter().any(|p| lower.starts_with(p)) {
                 tok.split_once('\\').map(|(_, r)| r).unwrap_or("")
@@ -1583,10 +1664,48 @@ fn namespace_refs(ini: &Ini, reads: bool) -> Vec<(String, String)> {
 
 /// A library's name from a namespace as a mod wrote it: its last part, spelled the way its author does for the
 /// libraries players install by hand ("global\orfix" -> "ORFix", "rabbitfx" -> "RabbitFX").
-fn library_name(ns: &str) -> String {
+pub(crate) fn library_name(ns: &str) -> String {
     let last = ns.trim().replace('/', "\\").trim_matches('\\').rsplit('\\').next().unwrap_or("").to_string();
     const KNOWN: [&str; 6] = ["RabbitFX", "ORFix", "SlotFix", "TexFX", "Shapekeys", "TTLib"];
     KNOWN.iter().find(|k| k.eq_ignore_ascii_case(&last)).map(|k| k.to_string()).unwrap_or(last)
+}
+
+/// The libraries a mod calls that aren't here at all, by namespace as its author wrote them. One that is here and off isn't
+/// among them, nor the loader's own files (an update of the loader brings those).
+pub fn missing_libraries(db: &Db, game: &str, id: &str) -> Result<Vec<String>> { Ok(missing_in(&mods_or_empty(db, game)?, LintCtx::of_game(db, game), id)) }
+
+fn missing_in(mods: &[crate::model::ModEntry], ctx: LintCtx, id: &str) -> Vec<String> {
+    let Some(m) = mods.iter().find(|m| m.id == id) else { return Vec::new() };
+    let ctx = ctx.with_off(mods.iter().filter(|m| !m.loaded()).map(|m| (m.id.clone(), PathBuf::from(&m.path))).collect());
+    if !ctx.importer.as_ref().is_some_and(|r| r.join("d3dx.ini").is_file()) { return Vec::new(); }
+    let inis = read_mod(Path::new(&m.path));
+    let own: HashSet<String> = inis.iter().filter_map(|i| i.parsed.as_ref().ok()).filter_map(namespace_of).map(|n| norm_ns(&n)).collect();
+    let mut out: Vec<String> = Vec::new();
+    for i in &inis {
+        let Ok(ini) = &i.parsed else { continue };
+        for (ns, _) in namespace_refs(ini, true) {
+            let key = norm_ns(&ns);
+            if loaders_own(&key) || own.contains(&key) || ctx.known().contains(&key) || ctx.off().contains_key(&key) || out.iter().any(|o| norm_ns(o) == key) { continue; }
+            out.push(as_written(&ns, &i.text));
+        }
+    }
+    out
+}
+
+/// `missing_libraries` for the download queue: the inis are read without the database.
+pub fn missing_libraries_shared(db: &crate::db::Shared, game: &str, id: &str) -> Result<Vec<String>> {
+    let (mods, ctx) = {
+        let d = db.lock().map_err(|_| Error::Db("The local database is stuck after an earlier error. Restart gachamod".into()))?;
+        (mods_or_empty(&d, game)?, LintCtx::of_game(&d, game))
+    };
+    Ok(missing_in(&mods, ctx, id))
+}
+
+/// A namespace only seen in a key was read in small letters: the author's spelling, from the file.
+fn as_written(ns: &str, text: &str) -> String {
+    if ns.chars().any(|c| c.is_ascii_uppercase()) { return ns.to_string(); }
+    let at = text.to_ascii_lowercase().find(&format!("\\{}\\", ns.to_ascii_lowercase())).map(|i| i + 1);
+    at.and_then(|i| text.get(i..i + ns.len())).unwrap_or(ns).to_string()
 }
 
 /// `[ShaderRegex*]` sections with no `.pattern` that run CheckTextureOverride, themselves or in a command list they
@@ -1626,7 +1745,8 @@ fn lint_libraries(dir: &Path, inis: &[ModIni], ctx: &LintCtx, out: &mut Vec<Prob
                 out.push(p);
             }
         }
-        if ctx.importer.is_some() {
+        // a folder without d3dx.ini holds no loader, so what the loader has can't be told
+        if ctx.importer.as_ref().is_some_and(|r| r.join("d3dx.ini").is_file()) {
             for (ns, _) in namespace_refs(ini, true) {
                 let key = norm_ns(&ns);
                 if own.contains(&key) || ctx.known().contains(&key) { continue; }
@@ -1639,13 +1759,7 @@ fn lint_libraries(dir: &Path, inis: &[ModIni], ctx: &LintCtx, out: &mut Vec<Prob
                     p.fix = Some(fix("on", &lib.name, Some(lib.mod_id.clone())));
                     p
                 } else {
-                    // a name only seen in a key was read lowercased: take the author's spelling from the file
-                    let ns = if ns.chars().any(|c| c.is_ascii_uppercase()) { ns } else {
-                        let lower = m.text.to_ascii_lowercase();
-                        let at = lower.find(&format!("\\{}\\", ns.to_ascii_lowercase())).map(|i| i + 1);
-                        at.and_then(|i| m.text.get(i..i + ns.len())).map(str::to_string).unwrap_or(ns)
-                    };
-                    let name = library_name(&ns);
+                    let name = library_name(&as_written(&ns, &m.text));
                     let mut p = problem("missing_library", "warn", Some(&m.rel), format!(
                         "{} uses {name}, which isn't installed, so the parts of the mod that use it don't work", m.rel));
                     p.fix = Some(fix("find", &name, None));
@@ -2395,14 +2509,17 @@ fn mods_or_empty(db: &Db, game: &str) -> Result<Vec<crate::model::ModEntry>> {
     }
 }
 
-/// Hash -> enabled mod indexes, for enabled mods only.
-fn enabled_hashes(mods: &[crate::model::ModEntry]) -> (Vec<usize>, HashMap<String, Vec<usize>>) {
+/// Hash -> enabled mod indexes, for enabled mods only, and each mod's `Spans` by its index.
+fn enabled_hashes(mods: &[crate::model::ModEntry]) -> (HashMap<String, Vec<usize>>, Vec<Spans>) {
     let mut by_hash: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut spans = vec![Spans::new(); mods.len()];
     let on: Vec<usize> = (0..mods.len()).filter(|&i| mods[i].enabled).collect();
     for &i in crate::progress::each(&on) {
-        for h in quick_facts(Path::new(&mods[i].path)).active { by_hash.entry(h).or_default().push(i); }
+        let f = quick_facts(Path::new(&mods[i].path));
+        for h in f.active { by_hash.entry(h).or_default().push(i); }
+        spans[i] = f.spans;
     }
-    (on, by_hash)
+    (by_hash, spans)
 }
 
 /// Hashes this many enabled mods share are common buffers (UI, effects), not conflicts.
@@ -2421,7 +2538,7 @@ pub fn inspect(db: &Db, game: &str, id: &str) -> Result<ModInspect> {
     if m.enabled {
         let mods = mods_or_empty(db, game).unwrap_or_default();
         let mine: HashSet<String> = quick_facts(&dir).active.into_iter().collect();
-        let (_, by_hash) = crate::progress::aside(0.0, 1.0, || enabled_hashes(&mods));
+        let (by_hash, spans) = crate::progress::aside(0.0, 1.0, || enabled_hashes(&mods));
         let ignored = ignored_pairs(db, game);
         // the same rules as the Conflict tag on the card (library::compute_conflicts)
         let live = crate::live::groups_by_mod(db, game);
@@ -2429,6 +2546,8 @@ pub fn inspect(db: &Db, game: &str, id: &str) -> Result<ModInspect> {
         let mut shared: HashMap<usize, Vec<String>> = HashMap::new();
         for h in &mine {
             let Some(list) = by_hash.get(h) else { continue };
+            let groups = rival_groups(list.clone(), h, &spans);
+            let Some(list) = groups.iter().find(|g| g.iter().any(|&i| mods[i].id == m.id)) else { continue };
             if list.len() < 2 || list.len() >= COMMON_HASH { continue; }
             for &i in list {
                 let same_group = my_group.is_some() && live.get(&mods[i].id) == my_group;
@@ -2554,14 +2673,16 @@ pub fn conflicts(db: &Db, game: &str) -> Result<Vec<ConflictGroup>> {
     let mods = mods_or_empty(db, game)?;
     let ignored = ignored_pairs(db, game);
     // reading every mod's hashes is most of the wait; naming the shared parts of each group is the rest
-    let (_, by_hash) = crate::progress::part(0.0, 0.8, || enabled_hashes(&mods));
+    let (by_hash, spans) = crate::progress::part(0.0, 0.8, || enabled_hashes(&mods));
     let mut groups: BTreeMap<Vec<usize>, Vec<String>> = BTreeMap::new();
     for (h, mut list) in by_hash {
         list.sort_unstable();
         list.dedup();
-        if list.len() < 2 || list.len() >= COMMON_HASH { continue; }
-        if list.iter().enumerate().all(|(n, &a)| list[n + 1..].iter().all(|&b| library::fit_together(&mods[a], &mods[b]))) { continue; }
-        groups.entry(list).or_default().push(h);
+        for list in rival_groups(list, &h, &spans) {
+            if list.len() < 2 || list.len() >= COMMON_HASH { continue; }
+            if list.iter().enumerate().all(|(n, &a)| list[n + 1..].iter().all(|&b| library::fit_together(&mods[a], &mods[b]))) { continue; }
+            groups.entry(list).or_default().push(h.clone());
+        }
     }
     // a mod is the first of many groups: its folder is walked once, not once per group
     let mut parts_of: HashMap<usize, HashMap<String, Vec<String>>> = HashMap::new();
@@ -2622,7 +2743,7 @@ pub fn hash_lookup(db: &Db, game: &str, hash: &str) -> Result<Vec<HashHit>> {
     for m in crate::progress::each(&mods) {
         for (abs, rel) in mod_inis(Path::new(&m.path)) {
             let Some(f) = cached_facts(&abs) else { continue };
-            for (section, h, _) in &f.hashes {
+            for (section, h, ..) in &f.hashes {
                 if *h == want { out.push(HashHit { mod_id: m.id.clone(), name: m.name.clone(), ini: rel.clone(), section: section.clone(), enabled: m.enabled }); }
             }
         }
@@ -3148,6 +3269,30 @@ mod tests {
     }
 
     #[test]
+    fn one_buffer_with_different_parts_taken_is_no_conflict() {
+        let root = temp("spans");
+        let mods = root.join("Mods");
+        let part = |count: u32| format!("[TextureOverride_EntryPoint_Component7]\nhash = 6ec0fbe0\nmatch_index_count = {count}\nhandling = skip\n");
+        for (n, count) in [("Gilberta", 600), ("Yvonne", 900)] {
+            fs::create_dir_all(mods.join(n)).unwrap();
+            fs::write(mods.join(n).join("mod.ini"), part(count)).unwrap();
+        }
+        let db = crate::db::Db::open(&root.join("gachamod.db")).unwrap();
+        crate::games::save_paths(&db, "ef", &crate::games::GamePaths { mods_dir: Some(mods.to_string_lossy().into_owned()), ..Default::default() }).unwrap();
+        let shared = Arc::new(Mutex::new(db));
+        let list = library::scan(&shared, "ef").unwrap();
+        assert!(list.iter().all(|m| m.conflicts == 0), "{list:?}");
+        assert!(conflicts(&shared.lock().unwrap(), "ef").unwrap().is_empty());
+        // the same part of it: a conflict again
+        fs::write(mods.join("Yvonne/mod.ini"), part(600)).unwrap();
+        let list = library::scan(&shared, "ef").unwrap();
+        assert!(list.iter().all(|m| m.conflicts == 1), "{list:?}");
+        assert_eq!(conflicts(&shared.lock().unwrap(), "ef").unwrap().len(), 1);
+        drop(shared);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn conflicts_can_be_ignored_or_taken_out_of_one_mod() {
         let root = temp("conflict");
         let mods = root.join("Mods");
@@ -3469,6 +3614,10 @@ hash = 11111111"));
         let ctx = LintCtx::near(&m).with_off(vec![("slot-id".into(), root.join("Mods/SlotFix"))]);
         let p = lint_mod_ctx(&m, &read_mod(&m), &ctx, false);
         assert!(p.iter().any(|p| p.fix.as_ref().is_some_and(|f| f.kind == "on")), "{p:?}");
+        // a loader folder picked wrongly (no d3dx.ini) says nothing about what the loader is missing
+        fs::remove_file(root.join("d3dx.ini")).unwrap();
+        let ctx = LintCtx::new(Some(root.clone()), Some(root.join("Mods")), false);
+        assert!(lint_mod_ctx(&m, &read_mod(&m), &ctx, false).iter().all(|p| p.kind != "missing_library"));
         let _ = fs::remove_dir_all(&root);
     }
 

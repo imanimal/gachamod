@@ -30,6 +30,7 @@ import { setOn } from "../library/actions";
 import { switchTo } from "../profiles/actions";
 import { loadProfiles, profilesChanged } from "../profiles/data";
 import { PackFolders } from "./PackFolders";
+import { copyShareCode } from "./shareCode";
 import { PackPick, type PackFilter, type PackMod } from "./PackPick";
 import { PutInto } from "./PutInto";
 import "./modtools.css";
@@ -264,6 +265,10 @@ function PackExport({ job, onClose }: { job: ExportJob; onClose: () => void }) {
       footer={<>
         {plan && plan.linked > 0 && (
           <Button variant="ghost" icon="copy" disabled={busy} onClick={copyLinks} title={t("Copy the GameBanana links as text, to paste in a chat")}>{t("Copy links")}</Button>
+        )}
+        {!open && (
+          <Button variant="ghost" icon="link" disabled={busy || !plan?.mods} onClick={() => void copyShareCode({ ...which, includeVars: vars, skipNotes: !withNotes, title: title.trim() || null })}
+            title={t("A line of text with links and your settings, to paste in a chat")}>{t("Copy share code")}</Button>
         )}
         <span className="grow" />
         <Button variant="ghost" onClick={busy ? stop : onClose} disabled={stopping}>{t("Cancel")}</Button>

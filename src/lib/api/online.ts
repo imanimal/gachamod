@@ -26,6 +26,10 @@ export interface InstallMeta {
   again?: boolean;
   /** Passwords the page gives for its archives. */
   passwords?: string[];
+  /** What the mod's notes say once it is in: the tool page it came from, whose number is no mod's. */
+  notes?: string | null;
+  /** A library the backend fetched because the mod `neededBy` calls it: its namespace. */
+  library?: string | null; neededBy?: string | null;
 }
 
 export interface Candidate { key: string; label: string; iniCount: number; size: number; preview: string | null; nsfw?: boolean; /** the installed mod's GameBanana page */ page?: number | null;
@@ -121,6 +125,8 @@ export const queue = {
   get: () => call<QueueSnapshot>("queue_get"),
   /** Returns the new row, or the one already queued for the same file. */
   add: (req: QueueRequest) => call<QueueItem>("queue_add", { req }),
+  /** Find and queue the library `name` that a mod calls and that isn't here. False when no file on GameBanana is it. */
+  getLibrary: (game: GameId, id: string, name: string) => call<boolean>("library_get", { game, id, name }),
   cancel: (id: number) => call<void>("queue_cancel", { id }),
   /** Stop these downloads for now. What is here of them stays, also over a restart. */
   pause: (ids: number[]) => call<void>("queue_pause", { ids }),

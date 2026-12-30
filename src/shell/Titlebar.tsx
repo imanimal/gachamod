@@ -3,7 +3,7 @@
 // (it opens the palette, and grows in when the app opens to show it's there), Undo and Redo (right-click lists the
 // history), Reload in game while a running game hasn't loaded changes (shell/ReloadWaiting.tsx), what gachamod is
 // waiting on (shell/Activity.tsx), Help (shortcuts, feedback, and Testing where lib/testing.ts allows it) and the window keys. The empty parts drag the window. Owner: SHELL area.
-import { useCallback, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { Icon } from "../ui/Icon";
 import { menuFor, menuIsOpen, openMenu, type MenuEntry } from "../ui/ContextMenu";
 import { Glyphs } from "../ui/Deco";
@@ -27,6 +27,24 @@ import { CAN_TEST, useTesting } from "../lib/testing";
 
 const at = (e: ReactMouseEvent) => ({ x: e.clientX, y: e.clientY });
 const below = (el: Element) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.bottom + 4 }; };
+
+/** How long a key is held until its menu comes. */
+const HOLD_MS = 450;
+/** A press held on a key opens the same menu as a right-click, as in a browser, and lets go without a click. */
+function useHold(menu: () => MenuEntry[]) {
+  const timer = useRef(0), opened = useRef(false);
+  const stop = () => window.clearTimeout(timer.current);
+  return {
+    onPointerDown: (e: ReactPointerEvent<HTMLElement>) => {
+      opened.current = false;
+      stop();
+      const el = e.currentTarget;
+      if (e.button === 0) timer.current = window.setTimeout(() => { opened.current = true; openMenu(below(el), menu()); }, HOLD_MS);
+    },
+    onPointerUp: stop, onPointerLeave: stop, onPointerCancel: stop,
+    onClickCapture: (e: ReactMouseEvent) => { if (opened.current && e.detail > 0) { opened.current = false; e.preventDefault(); e.stopPropagation(); } },
+  };
+}
 
 function historyMenu(dir: -1 | 1): MenuEntry[] {
   const list = recentPages(dir, 40);
@@ -86,6 +104,7 @@ export function Titlebar() {
     const older = (e: MenuEntry, i: number): MenuEntry => (e && e !== "-" && "label" in e && i > 1 ? { ...e, title: t("Undoes everything newer, too") } : e);
     return [...undoMenu().map(older), "-", ...redoMenu()];
   };
+  const holdBack = useHold(() => historyMenu(-1)), holdForward = useHold(() => historyMenu(1));
   const nextUndo = hist.entries.find((e) => e.state === "done");
   const nextRedo = [...hist.entries].reverse().find((e) => e.state === "undone");
 
@@ -113,9 +132,9 @@ export function Titlebar() {
       <div className="tb-side tb-l" data-tauri-drag-region>
         <span className="brand" data-tauri-drag-region title="gachamod"><span className="brand-mark" aria-hidden="true" /></span>
         <span className="tb-nav">
-          <button type="button" className="tb-k" disabled={!nav.back} aria-label={t("Back")} title={nav.back ? t("Back (Alt+Left, mouse button 4). Right-click for recent pages") : t("Nothing to go back to")}
+          <button type="button" className="tb-k" disabled={!nav.back} aria-label={t("Back")} title={nav.back ? t("Back (Alt+Left, mouse button 4). Hold or right-click for recent pages") : t("Nothing to go back to")} {...holdBack}
             onClick={() => back()} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu(at(e), historyMenu(-1)); }}><Icon name="left" />{nav.back && <PadHint keys={[["b"]]} />}</button>
-          <button type="button" className="tb-k" disabled={!nav.forward} aria-label={t("Forward")} title={nav.forward ? t("Forward (Alt+Right, mouse button 5). Right-click for recent pages") : t("Nothing to go forward to")}
+          <button type="button" className="tb-k" disabled={!nav.forward} aria-label={t("Forward")} title={nav.forward ? t("Forward (Alt+Right, mouse button 5). Hold or right-click for recent pages") : t("Nothing to go forward to")} {...holdForward}
             onClick={() => forward()} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu(at(e), historyMenu(1)); }}><Icon name="right" /></button>
         </span>
 

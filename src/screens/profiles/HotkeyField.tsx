@@ -3,6 +3,7 @@
 import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { t } from "../../lib/i18n";
 import { Button } from "../../ui/kit";
+import { letterOf } from "../modtools/keyNames";
 import "./profiles.css";
 
 const NAMED: Record<string, string> = {
@@ -10,10 +11,11 @@ const NAMED: Record<string, string> = {
   Home: "Home", End: "End", PageUp: "PageUp", PageDown: "PageDown", Insert: "Insert", Delete: "Delete", Space: "Space",
 };
 
-/** The key part of a combo for a KeyboardEvent.code, or null for keys a hotkey can't use. */
-function keyOf(code: string): string | null {
+/** The key part of a combo for a key event, or null for keys a hotkey can't use. */
+function keyOf(e: { code: string; keyCode: number }): string | null {
+  const letter = letterOf(e), code = e.code;
+  if (letter) return letter;
   let m: RegExpMatchArray | null;
-  if ((m = code.match(/^Key([A-Z])$/))) return m[1]!;
   if ((m = code.match(/^Digit(\d)$/))) return m[1]!;
   if ((m = code.match(/^Numpad(\d)$/))) return `Num${m[1]}`;
   if (/^F([1-9]|1\d|2[0-4])$/.test(code)) return code;
@@ -44,7 +46,7 @@ export function HotkeyField({ label, value, onChange, taken, hint, bareF, keep, 
     if (e.key === "Escape") { if (onCancel) onCancel(); else (e.target as HTMLInputElement).blur(); return; }
     const m = mods(e);
     if (!m.length && (e.key === "Backspace" || e.key === "Delete")) { if (!keep) { onChange(""); setProblem(""); } return; }
-    const key = keyOf(e.code);
+    const key = keyOf(e);
     if (!key) { setPartial(m.length ? `${m.join("+")}+` : ""); return; }
     if (!m.some((x) => x !== "Shift") && !(bareF && !m.length && /^F\d+$/.test(key))) { setProblem(t("Hold Ctrl, Alt, or Win with {key}, like Ctrl+Alt+{key}", { key })); return; }
     const combo = [...m, key].join("+");

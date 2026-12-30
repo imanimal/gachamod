@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { errorText, type DirectFiles, type GameId, type GameState, type ModEntry, type QueueItem } from "../../lib/api";
 import { downloadFixer, useFixerBusy, useFixerFiles } from "../../lib/fixes";
-import { fileStem, filesToPick, gbLinkTarget, imageAt, isAbort, isNotFound, memberProfile, modPage, modUpdates, bestFile, isSourceFile, isStandIn, newestFile, queueDirectFile, queueModFile, sanitizeHtml, siteName, sourceFiles, toolPage, updateFile, versionsOf, type GbFile, type GbImage, type GbMod, type GbSource, type GbUpdate } from "../../lib/gamebanana";
+import { fileStem, filesToPick, gbLinkTarget, goesInMods, imageAt, isAbort, isNotFound, listed, memberProfile, modPage, modUpdates, bestFile, isSourceFile, isStandIn, newestFile, piecesOf, queueDirectFile, queueModFile, queuePieces, queueToolFile, sanitizeHtml, siteName, sourceFiles, toolPage, updateFile, versionsOf, type GbFile, type GbImage, type GbMod, type GbSource, type GbUpdate } from "../../lib/gamebanana";
 import { detectKeybinds } from "../../lib/keybinds";
 import { likeMod, useAccount, useLiked } from "../../lib/account";
 import { markSeen } from "../../lib/subscriptions";
@@ -226,6 +226,23 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
     catch (e) { if (!isAbort(e)) toast(errorText(e), true); }
   };
 
+  // an outfit and its shield in files of their own: one button for all of them, beside the one for the main file
+  const [allBusy, setAllBusy] = useState(false);
+  const [pieces, setPieces] = useState<{ of: number; files: GbFile[] } | null>(null);
+  const wantPieces = !!mod && !!newest && !installed.length && filesToPick(mod) > 1 ? newest : null, gameOfPieces = target?.id;
+  useEffect(() => {
+    if (!mod || !wantPieces || !gameOfPieces) return;
+    const c = new AbortController();
+    piecesOf(gameOfPieces, mod, wantPieces, c.signal).then((files) => { if (!c.signal.aborted) setPieces({ of: mod.id, files }); }, () => {});
+    return () => c.abort();
+  }, [mod, wantPieces, gameOfPieces]);
+  const all = wantPieces && !queued && pieces?.of === mod?.id && pieces?.files.length ? [wantPieces, ...pieces.files] : null;
+  const installAll = async () => {
+    if (!mod || !target || !all || footBusy || allBusy) return;
+    setAllBusy(true);
+    try { await queuePieces(target.id, mod, all); } catch (e) { if (!isAbort(e)) toast(errorText(e), true); } finally { setAllBusy(false); }
+  };
+
   const installThere = async (file: DirectFiles["files"][number], replaces?: string) => {
     if (!mod || !target) return;
     try { await queueDirectFile(target.id, mod, file, replaces); }
@@ -262,6 +279,8 @@ export function ModDrawer({ game: here, modId, tool = false, onClose }: { game: 
     <Drawer title={<LinkTitle url={url}>{mod ? <Tr text={title} /> : title}</LinkTitle>} onClose={onClose} width="min(60rem, 94vw)" className="gb-drawer"
       footer={foot && <>
         <FootFile game={target?.id ?? here.id} modId={foot.live ? modId : -1} name={(newest ?? only)?.name ?? away?.host ?? ""} have={haveFiles} several={filesToPick(mod!) > 1} most={mod!.files.every((f) => f.archived || f.downloads <= (newest?.downloads ?? 0))} />
+        {all && <Button icon="layers" busy={allBusy} disabled={footBusy} onClick={() => void installAll()} title={t("The parts on this page are in separate files: {files}. Each becomes a mod you can turn on by itself", { files: all.map((f) => f.name).join(", ") })}>
+          {all.length === 2 ? t("Install both files") : tn(all.length, "Install {n} file", "Install all {n} files")}</Button>}
         <FootButton game={target?.id ?? here.id} modId={foot.live ? modId : -1} icon={foot.icon} label={foot.label} tip={foot.tip} busy={footBusy} over={steady.over}
           onClick={() => void runFoot()} />
       </>}
@@ -405,7 +424,7 @@ function Gallery({ mod, game, blurred, shown, setShown, onOpen, onReveal, dragRe
   dragRef?: (el: HTMLElement | null) => void;
 }) {
   const [broken, setBroken] = useState<Set<number>>(new Set());
-  // the thumbnails scroll sideways with the wheel and follow the picture shown
+  // the thumbnails move by their arrows only (browse.css) and follow the picture shown
   const thumbs = useRef<HTMLDivElement>(null);
   const [all, toggleAll] = useRowOpen("drawer.pictures");
   const edges = useSideScroll(thumbs, [mod.id, mod.images.length, all]);
@@ -650,7 +669,22 @@ const NOT_ASKED: Map<number, number | null> = new Map();
 function ToolFiles({ tool, game, older, setOlder }: { tool: GbMod; game: GameState; older: boolean; setOlder: (v: boolean) => void }) {
   const have = useFixerFiles(game.id);
   const busy = useFixerBusy();
+  const lib = useLibIndex(game.id);
+  // the ones that go into Mods like a mod: a library some mods call is listed as a tool at times
+  const [mods, setMods] = useState<ReadonlySet<number>>(NO_FILES);
+  useEffect(() => {
+    const c = new AbortController(), files = tool.files.filter((f) => !f.archived).slice(0, 6);
+    setMods(NO_FILES);
+    listed(files, c.signal).then((l) => { if (!c.signal.aborted) setMods(new Set(files.filter((f) => goesInMods(l.get(f.id) ?? null)).map((f) => f.id))); }, () => {});
+    return () => c.abort();
+  }, [tool]);
+  const mine = lib.noted.get(tool.url);
   const action = (f: GbFile, newest: boolean) => {
+    if (mods.has(f.id)) {
+      return newest && mine ? <Badge tone="ok" icon="check" title={t("Open it in Mods")} onClick={() => revealInMods(game.id, mine)}>{t("Installed")}</Badge>
+        : <Button variant={newest ? "primary" : "secondary"} icon="install" title={t("Download this file and add it to Mods")}
+            onClick={() => { queueToolFile(game.id, tool, f).catch((e) => toast(errorText(e), true)); }}>{t("Install")}</Button>;
+    }
     const got = have.find((x) => x.fileId === f.id);
     if (busy.has(`file:${f.id}`)) return <Button busy disabled>{t("Downloading")}</Button>;
     if (got) {
@@ -668,13 +702,14 @@ function ToolFiles({ tool, game, older, setOlder }: { tool: GbMod; game: GameSta
   };
   return (
     <>
-      <p className="hint">{t("You don't need to download it yourself. Fix on a broken mod gets the fixer it needs and runs it on that mod.")}</p>
+      {!mods.size && <p className="hint">{t("You don't need to download it yourself. Fix on a broken mod gets the fixer it needs and runs it on that mod.")}</p>}
       <FileList mod={tool} game={game} installed={[]} archived={false} older={older} setOlder={setOlder}
         onInstall={() => {}} onMenu={() => {}} actionFor={action} />
     </>
   );
 }
 
+const NO_FILES: ReadonlySet<number> = new Set();
 const SOURCE_TIP = t("Opens in your browser. Drop the file you get there on gachamod to install it");
 /** What the author's other places give without a visit, by link, as the answers come. */
 function useDirect(list: GbSource[] | undefined): Map<string, DirectFiles> {

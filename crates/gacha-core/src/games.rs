@@ -266,17 +266,45 @@ pub fn save_paths(db: &Db, id: &str, p: &GamePaths) -> Result<()> {
             }
         }
     }
+    if let (Some(dir), Some(g)) = (p.importer_dir.clone(), def(id).filter(|g| g.xxmi)) {
+        if let Some((root, loader)) = in_xxmi(g, Path::new(dir.trim())) {
+            // the XXMI known so far has no program to start: the one picked is the player's
+            let known = db.setting("xxmi.root")?.filter(|s| !s.is_empty());
+            if !crate::xxmi::find_root(known.as_deref()).is_some_and(|r| crate::xxmi::has_exe(&r)) { db.set_setting("xxmi.root", &root.to_string_lossy())?; }
+            if !same_folder(&dir, &loader.to_string_lossy()) {
+                if p.mods_dir.as_deref().is_some_and(|m| Path::new(m).starts_with(dir.trim())) { p.mods_dir = None; }
+                p.importer_dir = Some(loader.to_string_lossy().into_owned());
+                p.via_xxmi = false;
+            }
+        }
+    }
     if let (false, Some(dir), true) = (p.via_xxmi, p.importer_dir.clone(), def(id).is_some_and(|g| g.xxmi)) {
         let root = db.setting("xxmi.root")?.filter(|s| !s.is_empty());
-        let norm = |s: &str| s.trim().trim_end_matches(['/', '\\']).replace('/', "\\").to_lowercase();
         p.via_xxmi = crate::xxmi::status_cached(root.as_deref()).is_some_and(|x| x.importers.iter().any(|i| {
-            i.game.as_deref() == Some(id) && i.importer_dir.as_deref().is_some_and(|d| norm(d) == norm(&dir))
+            i.game.as_deref() == Some(id) && i.importer_dir.as_deref().is_some_and(|d| same_folder(d, &dir))
         }));
     }
     write_paths(db, id, &p, true)?;
     if p.game_dir.is_some() { db.clear_setting(&let_go(id))?; }
     if let Some(exe) = picked_exe { crate::launch::set_custom_exe(db, id, exe)?; }
     Ok(())
+}
+
+fn same_folder(a: &str, b: &str) -> bool {
+    let norm = |s: &str| s.trim().trim_end_matches(['/', '\\']).replace('/', "\\").to_lowercase();
+    norm(a) == norm(b)
+}
+
+/// A mod loader folder picked in XXMI Launcher's own folder (the folder itself, Resources or Resources\Bin, where its
+/// exe is) stands for this game's loader there. (XXMI's folder, the loader folder); None for any other folder.
+fn in_xxmi(g: &GameDef, picked: &Path) -> Option<(PathBuf, PathBuf)> {
+    let root = picked.ancestors().take(3).find(|d| crate::xxmi::has_exe(d))?;
+    let loader = crate::xxmi::status_cached(Some(&root.to_string_lossy()))
+        .and_then(|x| x.importers.into_iter().find(|i| i.game.as_deref() == Some(g.id)).and_then(|i| i.importer_dir))
+        .map_or_else(|| root.join(g.importer), PathBuf::from);
+    let text = picked.to_string_lossy();
+    [root.to_path_buf(), root.join("Resources"), root.join("Resources").join("Bin"), loader.clone()].iter()
+        .any(|d| same_folder(&text, &d.to_string_lossy())).then(|| (root.to_path_buf(), loader))
 }
 
 /// Forget a game's mod loader after it was uninstalled (its game folder stays), so detection can find a new one.
@@ -512,10 +540,24 @@ fn sandbox_games(root: &Path, out: &mut Vec<Found>) {
     }
 }
 
+/// Put right a loader folder saved as XXMI's program folder, which holds no loader. Also at the app's start, which
+/// doesn't look for games again while one has its Mods folder.
+pub fn mend(db: &Db) -> Result<()> {
+    for g in GAMES.iter().filter(|g| g.xxmi) {
+        let old = paths(db, g.id)?;
+        let Some(dir) = old.importer_dir.clone() else { continue };
+        if in_xxmi(g, Path::new(&dir)).is_some_and(|(_, loader)| !same_folder(&dir, &loader.to_string_lossy())) {
+            if let Err(e) = save_paths(db, g.id, &old) { crate::logs::warn(format!("{}: couldn't put the mod loader folder right: {e}", g.id)); }
+        }
+    }
+    Ok(())
+}
+
 /// Save a detection pass. A folder the user picked stays while it exists; detected folders are refreshed.
 pub fn apply(db: &Db, found: &[Found]) -> Result<()> {
     let exists = |s: &Option<String>| s.as_ref().is_some_and(|p| PathBuf::from(p).exists());
     let text = |p: &Option<PathBuf>| p.as_ref().map(|p| p.to_string_lossy().into_owned());
+    mend(db)?;
     for f in found {
         if db.setting(&let_go(f.game))?.as_deref() == Some("1") { continue; }
         let old = paths(db, f.game)?;
@@ -984,6 +1026,38 @@ mod tests {
         let no = "There's no ZenlessZoneZero.exe / ZenlessZoneZeroBeta.exe in that folder. Pick the folder Zenless Zone Zero is installed in";
         assert_eq!(save("zzz", &copy).unwrap_err().to_string(), no);
         assert_eq!(save("zzz", &copy.join("PGR CN.exe")).unwrap_err().to_string(), no);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn xxmis_program_folder_picked_as_a_loader_folder_stands_for_the_games_loader() {
+        let db = Db::memory().unwrap();
+        let base = temp("xxmi-bin");
+        let (xxmi, old) = (base.join("Elsewhere").join("XXMI"), base.join("Old XXMI"));
+        let bin = xxmi.join("Resources").join("Bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(bin.join(crate::xxmi::EXE_NAME), b"MZ").unwrap();
+        crate::xxmi_setup::write_config(&xxmi, &[crate::xxmi_setup::Target { code: "EFMI".into(), game_dir: None }]).unwrap();
+        // the XXMI known so far has its settings and no program
+        crate::xxmi_setup::write_config(&old, &[crate::xxmi_setup::Target { code: "EFMI".into(), game_dir: None }]).unwrap();
+        db.set_setting("xxmi.root", &old.to_string_lossy()).unwrap();
+        let pick = |dir: &Path| save_paths(&db, "ef", &GamePaths { importer_dir: Some(dir.to_string_lossy().into()), ..Default::default() }).unwrap();
+        for picked in [&bin, &xxmi, &xxmi.join("EFMI")] {
+            pick(picked);
+            let p = paths(&db, "ef").unwrap();
+            assert_eq!((p.importer_dir.map(PathBuf::from), p.mods_dir.map(PathBuf::from), p.via_xxmi), (Some(xxmi.join("EFMI")), Some(xxmi.join("EFMI").join("Mods")), true), "{}", picked.display());
+            assert_eq!(db.setting("xxmi.root").unwrap().map(PathBuf::from), Some(xxmi.clone()));
+        }
+        // one saved that way by an older version is put right at the next search
+        write_paths(&db, "ef", &GamePaths { importer_dir: Some(bin.to_string_lossy().into()), mods_dir: Some(xxmi.join("EFMI").join("Mods").to_string_lossy().into()), ..Default::default() }, true).unwrap();
+        apply(&db, &[]).unwrap();
+        assert_eq!(paths(&db, "ef").unwrap().importer_dir.map(PathBuf::from), Some(xxmi.join("EFMI")));
+        // another folder is taken as it is
+        let own = base.join("My EFMI");
+        std::fs::create_dir_all(&own).unwrap();
+        pick(&own);
+        assert_eq!(paths(&db, "ef").unwrap().importer_dir.map(PathBuf::from), Some(own));
         let _ = std::fs::remove_dir_all(&base);
     }
 

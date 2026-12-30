@@ -35,8 +35,30 @@ export function heldOf(e: { ctrlKey: boolean; altKey: boolean; shiftKey: boolean
   return [e.ctrlKey && "ctrl", e.altKey && "alt", e.shiftKey && "shift", e.metaKey && "windows"].filter((m): m is Modifier => !!m);
 }
 
-/** The 3DMigoto token for a key event: by its code, so the keyboard layout doesn't matter, else by its key. */
-export function tokenOf(e: { code: string; key: string }): string | null {
+/** Windows' punctuation keys, by KeyboardEvent.keyCode. Which one a key is depends on the keyboard layout. */
+const OEM: Record<number, string> = {
+  186: "OEM_1", 187: "OEM_PLUS", 188: "OEM_COMMA", 189: "OEM_MINUS", 190: "OEM_PERIOD", 191: "OEM_2", 192: "OEM_3",
+  219: "OEM_4", 220: "OEM_5", 221: "OEM_6", 222: "OEM_7", 223: "OEM_8", 226: "OEM_102",
+};
+/** What this keyboard printed on a punctuation key pressed here ("OEM_4" is "ß" on a German one). */
+const printed = new Map<string, string>();
+
+/** The letter a key types on this layout (a German keyboard has Y and Z swapped), or null for any other key. */
+export function letterOf(e: { code: string; keyCode?: number }): string | null {
+  const vk = e.keyCode ?? 0;
+  return !e.code.startsWith("Numpad") && vk >= 65 && vk <= 90 ? String.fromCharCode(vk) : /^Key([A-Z])$/.exec(e.code)?.[1] ?? null;
+}
+
+/** The 3DMigoto token for a key event. Its names are Windows key codes, which follow the keyboard layout for letters
+ *  and punctuation; the other keys go by their code, else by their key. */
+export function tokenOf(e: { code: string; key: string; keyCode?: number; shiftKey?: boolean }): string | null {
+  const oem = e.code.startsWith("Numpad") ? undefined : OEM[e.keyCode ?? 0];
+  if (oem) {
+    if (e.key.length === 1 && !e.shiftKey) printed.set(oem, e.key);
+    return `VK_${oem}`;
+  }
+  const letter = letterOf(e);
+  if (letter) return letter;
   if (e.code) return tokenOfCode(e.code);
   const k = e.key;
   if (/^[a-z0-9]$/i.test(k)) return k.toUpperCase();
@@ -91,7 +113,7 @@ export function tokenLabel(token: string): string {
   const num = /^NUMPAD(\d)$/.exec(name);
   if (num) return `Num ${num[1]}`;
   if (/^F\d{1,2}$/.test(name)) return name;
-  return KEY_LABEL[name] ?? name.charAt(0) + name.slice(1).toLowerCase().replace(/_/g, " ");
+  return printed.get(name) ?? KEY_LABEL[name] ?? name.charAt(0) + name.slice(1).toLowerCase().replace(/_/g, " ");
 }
 
 /** A binding as people read it: "ctrl alt VK_J" -> "Ctrl+Alt+J", guards left out. */

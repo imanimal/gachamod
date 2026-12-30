@@ -125,6 +125,8 @@ export interface ModEntry {
   codeOnly?: boolean;
   /** Its files go somewhere else than Mods while it is on (gacha-core placed.rs). */
   goes?: Goes;
+  /** A library other mods call into (RabbitFX, KatMatcapFX), by its name. It has no character and clashes with nothing. */
+  library?: string;
 }
 
 /** "files": over files in the game's folder. "sounds": into its sound packages. "settings": lines in its settings files. "eff":

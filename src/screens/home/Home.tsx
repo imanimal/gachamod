@@ -53,6 +53,7 @@ import "./commands";
 import "./home.css";
 import { LazyImg } from "../../ui/LazyImg";
 import { useRest } from "../../ui/firstFrame";
+import { pasteShareCode } from "../modtools/shareCode";
 
 const FIRST_WIDGETS = 2;
 
@@ -266,6 +267,7 @@ function QuickBar({ game, mods }: { game: GameState; mods: ModEntry[] }) {
             title={checking ? t("Checking for mod updates") : t("Check your mods for updates on GameBanana")} disabled={checking} onClick={() => void checkModUpdates(game)} />
           <IconButton icon="folder" label={t("Open the Mods folder")} title={game.modsDir ? t("Open the Mods folder ({path})", { path: game.modsDir }) : t("No Mods folder yet")} disabled={!game.modsDir} onClick={() => openModsFolder(game)} />
           <IconButton icon="import" label={t("Import .gmod")} title={t("Add mods from a .gmod file")} onClick={() => void job("imp", importPack)()} />
+          <IconButton icon="paste" label={t("Paste share code")} title={t("Add the mods and profiles from a share code you copied")} onClick={() => void pasteShareCode()} />
           {pull.on
             ? <IconButton icon="gem" label={pull.word} title={pull.tip} disabled={pull.busy} onClick={pull.run} />
             : <IconButton icon="dice" label={t("Surprise me")} title={t("Open a random mod you might like")} disabled={busy === "dice"} onClick={() => void job("dice", () => surpriseMe(game.id))()} />}

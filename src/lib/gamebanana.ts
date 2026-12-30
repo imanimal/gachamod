@@ -1982,6 +1982,35 @@ function partRequest(game: GameId, mod: GbMod, file: GbFile, set: GbFile[]): Que
   return { ...r, meta: { ...r.meta, name: `${mod.name} (${set.indexOf(file) + 1}/${set.length})` } };
 }
 
+const compact = (s: string) => s.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "");
+
+/** What one file of a page is called once it is in. A title that names what is in the other files too ("Dracaene | Whale Gold Maid &
+ *  Tide Pearl Shield", with the shield in a file of its own) keeps only this file's part. `beside`: another file of the page is here or
+ *  on its way, so the name has to say which one this is. */
+export function fileTitle(mod: Pick<GbMod, "name" | "files">, file: Pick<GbFile, "id" | "name" | "description">, beside = false): string {
+  const others = mod.files.filter((f) => f.id !== file.id && !f.archived && !isSourceFile(f));
+  if (!others.length) return mod.name;
+  const mine = compact(says(file)), theirs = others.map((f) => compact(says(f)));
+  const segs = mod.name.split(/\s*[|&+,;/•·()[\]]\s*|\s+[-–—]\s+|\s+(?:and|with)\s+/i).map((s) => s.trim()).filter((s) => compact(s).length > 3);
+  const here = (s: string) => mine.includes(compact(s)), there = (s: string) => theirs.some((x) => x.includes(compact(s)));
+  const own = segs.filter((s) => here(s) && !there(s)), foreign = segs.filter((s) => !here(s) && there(s));
+  if (own.length && foreign.length) {
+    const head = segs[0]!;
+    return own.includes(head) || foreign.includes(head) ? own.join(" & ") : `${head} | ${own.join(" & ")}`;
+  }
+  if (!beside) return mod.name;
+  const of = (f: Pick<GbFile, "name">) => words(says({ name: f.name, description: "" })), title = new Set(words(mod.name)), rest = others.map((f) => new Set(of(f)));
+  const said = of(file).filter((w) => !/^(v?\d+[a-z]?|v|nsfw|sfw|mod|zip)$/.test(w) && !title.has(w) && !rest.every((r) => r.has(w))).join(" ");
+  return `${mod.name} (${(said || file.name.replace(/(_[0-9a-f]{5})?\.\w+$/i, "")).slice(0, 40).trim()})`;
+}
+
+/** Another file of the page is in Mods or on its way there. */
+async function besideAnother(game: GameId, mod: GbMod, file: GbFile): Promise<boolean> {
+  if (mod.files.length < 2) return false;
+  const going = (await queue.get()).items.some((i) => i.req.game === game && i.req.gbModId === mod.id && i.req.fileId !== file.id && !["done", "failed", "cancelled"].includes(i.state));
+  return going || (await library.list(game)).some((m) => m.source?.modId === mod.id && m.source.fileId !== file.id);
+}
+
 /** Queue one file of a mod for download and install. `replaces`: library id of the mod it updates. `picked`: the
  *  file came from bestFile, so the mod's other files are tried when it has no mod in it, but never in the place of a mod that is here. A file
  *  the user picked from the list is never swapped for another. `was`: the file of the copy that was here, for a page with editions. `swap`: the player
@@ -1997,7 +2026,9 @@ export async function queueModFile(game: GameId, mod: GbMod, file: GbFile, repla
     picked = false;
   }
   const set = picked && !replaces ? fileSet(mod, file) : [file];
-  const item = await queue.add(set.length > 1 ? partRequest(game, mod, file, set) : buildRequest(game, mod, file, replaces, picked && !replaces ? installOrder(mod) : [], picked ? patchesFor(mod, file) : [], swap));
+  const req = set.length > 1 ? partRequest(game, mod, file, set) : buildRequest(game, mod, file, replaces, picked && !replaces ? installOrder(mod) : [], picked ? patchesFor(mod, file) : [], swap);
+  if (set.length === 1 && !replaces) req.meta = { ...req.meta, name: fileTitle(mod, file, await besideAnother(game, mod, file).catch(() => false)) };
+  const item = await queue.add(req);
   // a page that splits its mod over numbered files: one click takes them all. What several pages share is taken once
   if (set.length > 1) {
     const stem = (n: string) => says({ name: n, description: "" }).replace(/\bv?\d+\b/gi, "").trim().toLowerCase();
@@ -2011,6 +2042,42 @@ export async function queueModFile(game: GameId, mod: GbMod, file: GbFile, repla
   doneHint("install");
   queuedFor(game);
   return item;
+}
+
+/** The files of a page that are other pieces of the same thing (an outfit and its shield, a body and its hair), for a button that takes them
+ *  all with `file`: ones with models of their own, that share next to none with it nor with each other. By the lists GameBanana makes of
+ *  the archives. Held against what the .inis of 3,682 real pairs change: of 332 it picks, 31 are versions of `file`, and not every page's
+ *  pieces are wanted together (one sword over each of five others), so it is only ever offered. */
+export async function piecesOf(game: GameId, mod: GbMod, file: GbFile, signal?: AbortSignal): Promise<GbFile[]> {
+  const looks = new Set(otherLooks(game, mod, file).map((l) => l.file.id));
+  const others = installOrder(mod).filter((f) => f !== file && !f.flagged && !looks.has(f.id) && !isSourceFile(f) && !BESIDE.test(says(f)) && !LOADER.test(f.name));
+  if (!others.length || others.length >= MAX_LISTED || fileSet(mod, file).length > 1) return [];
+  const lists = await listed([file, ...others], signal), of = (f: GbFile, what: RegExp) => [...lists.get(f.id) ?? []].filter((n) => what.test(n));
+  const apart = (a: GbFile, b: GbFile) => {
+    const x = of(a, MODELS), y = new Set(of(b, MODELS)), both = x.filter((n) => y.has(n));
+    return both.length < .2 * Math.min(x.length, y.size) && !both.some((n) => MESH.test(n));
+  };
+  const set = [file];
+  for (const f of of(file, MESH).length ? others : []) if (of(f, MESH).length && set.every((s) => apart(s, f))) set.push(f);
+  return set.slice(1);
+}
+
+/** Queue every one of these files of a page, each as a mod of its own. */
+export async function queuePieces(game: GameId, mod: GbMod, files: GbFile[]): Promise<void> {
+  for (const f of files) await queueModFile(game, mod, f);
+}
+
+/** A tool's file that belongs in Mods: some libraries are listed as tools (KatJiggerPhysic). It brings an .ini for the loader and no
+ *  program. With a script in it, only a small one with shaders is meant: the others are for making mods. */
+export function goesInMods(names: Set<string> | null): boolean {
+  const all = [...names ?? []], some = (r: RegExp) => all.some((n) => r.test(n));
+  return some(/^(?!(d3dx.*|desktop|config|settings|.*reshade.*)\.ini$).*\.ini$/) && !some(/\.(exe|bat|cmd|dll|msi|jar)$/) && (!some(/\.py$/) || (all.length <= 20 && some(/\.hlsl$/)));
+}
+
+/** Queue such a file. A tool's number is no mod's, so the mod keeps the page in its notes. */
+export function queueToolFile(game: GameId, tool: GbMod, file: GbFile): Promise<QueueItem> {
+  const r = buildRequest(game, tool, file);
+  return queue.add({ ...r, gbModId: 0, alternates: [], main: null, meta: { ...r.meta, character: null, category: "Tools", source: null, others: false, notes: tool.url } });
 }
 
 /** What the author's links to other sites lead to, asked once in a while: the sites count how often they are. Null when a site doesn't
@@ -2190,7 +2257,7 @@ export function queueLook(game: GameId, mod: GbMod, look: string, file: GbFile):
 /** A file name without its version numbers and extension, to tell a new version of a file from an alternate one. */
 export const fileStem = (name: string) => name.toLowerCase().replace(/\.(zip|rar|7z)$/, "").replace(/v?\d+([._-]\d+)*/g, "").replace(/[\s._-]+/g, "");
 
-const MODELS = /\.(ib|buf|vb|dds)$/, ARCHIVE = /\.(zip|rar|7z)$/;
+const MESH = /\.(ib|buf|vb)$/, MODELS = /\.(ib|buf|vb|dds)$/, ARCHIVE = /\.(zip|rar|7z)$/;
 /** What a file adds to a mod, by its words: only one of the two files says it. */
 const ALONG = [/\badd ?-?ons?\b|\boptional\b/i, /\b(weapons?|swords?|blades?|katanas?|claymores?|polearms?|spears?|scythes?|bows?|guns?|shields?|umbrellas?)\b/i, /\b(icons?|splash(es| ?arts?)?)\b/i];
 /** Two files of a page go together (an outfit and its weapon, an add-on, an .ini that goes over it) instead of being versions of one thing.
@@ -2204,11 +2271,15 @@ function goTogether(a: GbFile, inA: Set<string> | null, b: GbFile, inB: Set<stri
   if (x.length && inB && [...inB].some((n) => n.endsWith(".ini")) && ![...inB].some((n) => ARCHIVE.test(n))) return true;
   return ALONG.some((w) => w.test(says(a)) !== w.test(says(b)));
 }
+/** The files in each of these downloads, as `archiveFiles` gives them. */
+export async function listed(files: GbFile[], signal?: AbortSignal): Promise<Map<number, Set<string> | null>> {
+  return new Map(await Promise.all(files.map(async (f) => [f.id, await cached(`files:${f.id}`, 30 * MIN5, () => archiveFiles(f.id, signal).catch(() => null))] as const)));
+}
 /** Which of the page's files that are in (`have`) each other one is a version of: null when it goes together with all of them. */
 export async function versionsOf(mod: GbMod, have: number[], signal?: AbortSignal): Promise<Map<number, number | null>> {
   const mine = mod.files.filter((f) => have.includes(f.id)), others = mod.files.filter((f) => !have.includes(f.id) && !f.archived && !isSourceFile(f));
   if (!mine.length || !others.length) return new Map();
-  const lists = new Map(await Promise.all([...mine, ...others.slice(0, MAX_LISTED)].map(async (f) => [f.id, await cached(`files:${f.id}`, 30 * MIN5, () => archiveFiles(f.id, signal).catch(() => null))] as const)));
+  const lists = await listed([...mine, ...others.slice(0, MAX_LISTED)], signal);
   return new Map(others.map((f) => [f.id, mine.find((m) => !goTogether(m, lists.get(m.id) ?? null, f, lists.get(f.id) ?? null))?.id ?? null]));
 }
 /** Pages with more files than this are rare, and each list is a question to GameBanana. */

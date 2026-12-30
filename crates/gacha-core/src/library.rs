@@ -577,8 +577,52 @@ fn hints_for<'a>(rel: &'a str, name: &'a str) -> Vec<&'a str> {
     v
 }
 
-/// A mod's row from its folder as read (`here`), and the hashes its inis change.
-fn build_entry(game: &str, root: &Path, rel: &str, enabled: bool, sc: &Sidecar, here: &Listing, m: &Matcher) -> (ModEntry, Vec<String>) {
+/// Which of the mods read together are libraries for others (`QuickFacts::library`): one of the others has to call it, or it is a known
+/// one. `facts`: None for a row that stands as it was. One that came from a character's page beside the mod that calls it had that mod's
+/// name and character, from before gachamod told them apart: it gets its own.
+fn note_libraries(entries: &mut [ModEntry], facts: &[Option<QuickFacts>], stamps: &mut [Option<String>]) {
+    let mut callers: HashMap<&str, HashSet<usize>> = HashMap::new();
+    for (i, f) in facts.iter().enumerate() { for c in f.iter().flat_map(|f| &f.calls) { callers.entry(c).or_default().insert(i); } }
+    for i in 0..entries.len() {
+        let Some(f) = &facts[i] else { continue };
+        let Some(space) = f.library(|n| callers.get(n).is_some_and(|c| c.iter().any(|&j| j != i))) else { continue };
+        let name = ini::library_name(space);
+        let page = entries[i].source.as_ref().map(|s| s.mod_id);
+        let named_after_another = page.is_some() && entries.iter().enumerate().any(|(j, o)| j != i && o.name == entries[i].name && o.source.as_ref().map(|s| s.mod_id) == page && facts[j].as_ref().is_some_and(|f| !f.draws.is_empty()));
+        let e = &mut entries[i];
+        if named_after_another {
+            let dir = Path::new(&e.path).to_path_buf();
+            if let Side::Read(mut sc) = look(&dir) {
+                (sc.name, sc.character, sc.nsfw) = (name.clone(), None, false);
+                sc.notes = sc.notes.or(sc.source.take().map(|s| s.url));
+                sc.source = None;
+                if write_sidecar(&dir, &sc).is_ok() { (e.name, e.notes, e.source, e.nsfw, stamps[i]) = (sc.name, sc.notes, None, false, None); }
+            }
+        }
+        is_library(e, name);
+    }
+}
+
+fn is_library(e: &mut ModEntry, name: String) {
+    (e.library, e.character, e.outfit, e.outfit_set) = (Some(name), None, None, false);
+    // the picture that came with it is of the mod whose page it was on
+    if e.source.is_none() && !e.custom_preview { (e.preview, e.thumb) = (None, None); }
+}
+
+/// `note_libraries` for one mod, against the ones in the library.
+fn note_library(db: &Db, game: &str, e: &mut ModEntry, f: &QuickFacts) {
+    if f.library(|_| true).is_none() { return; }
+    let others = list(db, game).unwrap_or_default();
+    if let Some(s) = f.library(|n| called(&others, n, &e.id)) { let name = ini::library_name(s); is_library(e, name); }
+}
+
+/// One of `mods` other than `but` calls into this namespace (`ini::norm_ns`).
+pub(crate) fn called(mods: &[ModEntry], space: &str, but: &str) -> bool {
+    mods.iter().any(|o| o.id != but && ini::quick_facts(Path::new(&o.path)).calls.iter().any(|c| c == space))
+}
+
+/// A mod's row from its folder as read (`here`), and what its inis say.
+fn build_entry(game: &str, root: &Path, rel: &str, enabled: bool, sc: &Sidecar, here: &Listing, m: &Matcher) -> (ModEntry, QuickFacts) {
     let dir = root.join(rel);
     let facts = here.facts();
     let qf: QuickFacts = ini::quick_facts_in(here);
@@ -627,6 +671,7 @@ fn build_entry(game: &str, root: &Path, rel: &str, enabled: bool, sc: &Sidecar, 
         code: games::def(game).is_some_and(|g| g.paks()) && crate::paks::code::in_listing(here),
         code_only: false,
         goes: sc.goes,
+        library: None,
     };
     if e.code {
         let mut sets = false;
@@ -636,7 +681,7 @@ fn build_entry(game: &str, root: &Path, rel: &str, enabled: bool, sc: &Sidecar, 
     // the official outfit it needs equipped (outfits.rs)
     (e.outfit, e.outfit_set) = crate::outfits::for_entry(&e, sc.outfit.as_deref(), &qf.hashes);
     bodies::note(&e, &qf);
-    (e, qf.active)
+    (e, qf)
 }
 
 /// Where mod card thumbnails are kept (previews::find_thumb).
@@ -813,18 +858,17 @@ fn valid_id(id: &str) -> bool { !id.is_empty() && id.len() <= 64 && id.chars().a
 
 /// Counts, for each enabled mod, the other enabled mods that override any of the same hashes. Hashes that 5 or more
 /// enabled mods share are left out (shared buffers, UI, effects).
-fn compute_conflicts(entries: &mut [ModEntry], hashes: &[Vec<String>], live: &HashMap<String, u32>, ignored: &HashSet<String>) {
-    let mut by_hash: HashMap<String, Vec<usize>> = HashMap::new();
+fn compute_conflicts(entries: &mut [ModEntry], hashes: &[ini::Spans], live: &HashMap<String, u32>, ignored: &HashSet<String>) {
+    let mut by_hash: HashMap<&str, Vec<usize>> = HashMap::new();
     for (i, e) in entries.iter().enumerate() {
         if !e.enabled { continue; }
-        let own: HashSet<String> = hashes[i].iter().map(|h| h.trim().trim_start_matches("0x").to_ascii_lowercase()).filter(|h| !h.is_empty()).collect();
-        for h in own { by_hash.entry(h).or_default().push(i); }
+        for h in hashes[i].keys() { by_hash.entry(h).or_default().push(i); }
     }
     let mut others: Vec<HashSet<usize>> = vec![HashSet::new(); entries.len()];
-    for v in by_hash.values() {
+    for v in by_hash.into_iter().flat_map(|(h, v)| ini::rival_groups(v, h, hashes)) {
         if v.len() < 2 || v.len() >= 5 { continue; }
-        for &a in v {
-            for &b in v {
+        for &a in &v {
+            for &b in &v {
                 // two live mods of one character never show together
                 let same_group = live.get(&entries[a].id).is_some_and(|g| live.get(&entries[b].id) == Some(g));
                 if a != b && !same_group && !others[a].contains(&b) && !ignored.contains(&ini::pair_key(&entries[a].id, &entries[b].id)) && !fit_together(&entries[a], &entries[b]) { others[a].insert(b); }
@@ -848,7 +892,7 @@ fn recount(db: &Db, game: &str) -> Result<(Vec<ModEntry>, Vec<(String, u32)>)> {
     // only the mods that are on count
     let on: Vec<&Path> = entries.iter().filter(|e| e.enabled).map(|e| Path::new(&e.path)).collect();
     let mut facts = crate::progress::aside(0.0, 1.0, || ini::quick_facts_all(&on)).into_iter();
-    let hashes: Vec<Vec<String>> = entries.iter().map(|e| if e.enabled { facts.next().map(|f| f.active).unwrap_or_default() } else { Vec::new() }).collect();
+    let hashes: Vec<ini::Spans> = entries.iter().map(|e| if e.enabled { facts.next().map(|f| f.spans).unwrap_or_default() } else { Default::default() }).collect();
     let live = crate::live::groups_by_mod(db, game);
     compute_conflicts(&mut entries, &hashes, &live, &ini::ignored_pairs(db, game));
     let mut moved = Vec::new();
@@ -911,7 +955,7 @@ struct Scanned {
     prev: HashMap<String, ModEntry>,
     entries: Vec<ModEntry>,
     /// The hashes each entry's inis override, for the conflict counts.
-    hashes: Vec<Vec<String>>,
+    hashes: Vec<ini::Spans>,
     /// The `stamp` of the sidecar each entry was read from, None when it is about to change or couldn't be read.
     stamps: Vec<Option<String>>,
 }
@@ -968,9 +1012,9 @@ fn read_mods(db: &Shared, game: &str) -> Result<Scanned> {
         // a mod that is off aren't read either, since its row has what they say
         if let (None | Some(Side::Held(_)), Some(r)) = (side, row) {
             let e = ModEntry { enabled, standby: false, path: root.join(&f.rel).to_string_lossy().into_owned(), ..r.clone() };
-            let active = if enabled { ini::quick_facts_in(&f.here).active } else { Vec::new() };
+            let active = if enabled { ini::quick_facts_in(&f.here).spans } else { Default::default() };
             let at = picture(&e);
-            return (e, active, at, side.is_none().then(|| stamps.get(&r.id).cloned()).flatten());
+            return (e, active, None, at, side.is_none().then(|| stamps.get(&r.id).cloned()).flatten());
         }
         let (sc, write) = match (side, row) {
             (Some(Side::Read(s)), _) => {
@@ -993,28 +1037,31 @@ fn read_mods(db: &Shared, game: &str) -> Result<Scanned> {
         };
         let file = f.here.all.iter().find(|s| is_sidecar(s));
         if write { let _ = if file.is_some() { write_sidecar(&f.dir, &sc) } else { write_first_sidecar(&f.dir, &sc) }; }
-        let (mut e, active) = build_entry(game, &root, &f.rel, enabled, &sc, &f.here, &chars);
+        let (mut e, mut facts) = build_entry(game, &root, &f.rel, enabled, &sc, &f.here, &chars);
         if let Some(p) = prev.get(&e.id) { e.update_available = p.update_available; }
         let at = picture(&e);
-        (e, active, at, file.filter(|_| !write && matches!(side, Some(Side::Read(_)))).map(stamp))
+        (e, std::mem::take(&mut facts.spans), Some(facts), at, file.filter(|_| !write && matches!(side, Some(Side::Read(_)))).map(stamp))
     };
     let mut entries = Vec::with_capacity(mods.len());
     let mut hashes = Vec::with_capacity(mods.len());
+    let mut facts = Vec::with_capacity(mods.len());
     let mut pictures = Vec::with_capacity(mods.len());
     let mut read_from = Vec::with_capacity(mods.len());
     // Rescan's fill: the walk above can only guess how many there are, so reading each mod found fills most of the bar
     crate::progress::part(0.2, 1.0, || {
         for some in mods.chunks(64) {
             crate::progress::count(entries.len(), mods.len());
-            for (e, active, picture, from) in ini::spread(some, &read) {
+            for (e, active, said, picture, from) in ini::spread(some, &read) {
                 entries.push(e);
                 hashes.push(active);
+                facts.push(said);
                 pictures.push(picture);
                 read_from.push(from);
             }
         }
         crate::progress::count(entries.len(), mods.len());
     });
+    note_libraries(&mut entries, &facts, &mut read_from);
     attach_thumbs(&thumbs, &mut entries, false, &pictures);
     Ok(Scanned { root, prev, entries, hashes, stamps: read_from })
 }
@@ -1053,7 +1100,7 @@ fn save_scan(d: &Db, game: &str, seen: Scanned) -> Result<Vec<ModEntry>> {
     // added or renamed by the app while the folders were read, which didn't show it
     let listed: HashSet<String> = entries.iter().map(|e| e.id.clone()).collect();
     for r in rows.values().filter(|r| newer(r) && !listed.contains(&r.id) && there(r)) {
-        hashes.push(ini::quick_facts(Path::new(&r.path)).active);
+        hashes.push(ini::quick_facts(Path::new(&r.path)).spans);
         entries.push(r.clone());
         stamps.push(None);
     }
@@ -1480,6 +1527,8 @@ pub fn set_enabled_with(db: &Db, game: &str, ids: &[String], on: bool, turn_off_
 pub(crate) fn share_parts(a: &ModEntry, b: &ModEntry) -> bool { same_thing((a, &ini::quick_facts(Path::new(&a.path))), (b, &ini::quick_facts(Path::new(&b.path)))) }
 
 fn same_thing(a: (&ModEntry, &QuickFacts), b: (&ModEntry, &QuickFacts)) -> bool {
+    // a library shows nothing itself, and the mod beside it can be the one that needs it
+    if a.0.library.is_some() || b.0.library.is_some() { return false; }
     if a.0.goes.is_some() || b.0.goes.is_some() { return crate::placed::clash(a.0, b.0); }
     // the game crashes on two sets that both change the same file, however little else they share
     if a.1.paks && b.1.paks { return a.1.active.is_empty() || b.1.active.is_empty() || a.1.active.iter().any(|h| b.1.active.binary_search(h).is_ok()); }
@@ -1489,7 +1538,7 @@ fn same_thing(a: (&ModEntry, &QuickFacts), b: (&ModEntry, &QuickFacts)) -> bool 
 fn same_parts(a: &QuickFacts, b: &QuickFacts) -> bool {
     if a.active.is_empty() || b.active.is_empty() || parts::same_look(a, b) { return true; }
     let theirs: HashSet<&str> = b.active.iter().map(String::as_str).collect();
-    let shared = a.active.iter().filter(|h| theirs.contains(h.as_str())).count();
+    let shared = a.active.iter().filter(|h| theirs.contains(h.as_str()) && ini::meet(&a.spans, &b.spans, h)).count();
     shared > 0 && shared * 2 > a.active.len().max(b.active.len())
 }
 
@@ -1802,7 +1851,7 @@ pub fn update_meta(db: &Db, game: &str, id: &str, patch: &MetaPatch) -> Result<M
     if let Some(o) = &patch.outfit { sc.outfit = text(o); }
     if dir.is_dir() { write_sidecar(&dir, &sc)?; }
     e.name = sc.name.clone();
-    e.character = sc.character.clone();
+    e.character = sc.character.clone().filter(|_| e.library.is_none());
     e.tags = sc.tags.clone();
     e.notes = sc.notes.clone();
     e.favorite = sc.favorite;
@@ -2031,7 +2080,8 @@ pub fn add_folder(db: &Db, game: &str, dir: &Path, sidecar: Option<Sidecar>) -> 
     }
     if existing.as_ref() != Some(&sc) { write_sidecar(dir, &sc)?; }
     let here = Listing::whole(dir);
-    let (mut e, _) = build_entry(game, &cx.root, &rel, !rel_disabled(&rel) && !here.only_off_inis(), &sc, &here, &chars);
+    let (mut e, facts) = build_entry(game, &cx.root, &rel, !rel_disabled(&rel) && !here.only_off_inis(), &sc, &here, &chars);
+    note_library(db, game, &mut e, &facts);
     crate::live::overlay(db, game, std::slice::from_mut(&mut e));
     attach_thumbs(&thumbs_dir(db), std::slice::from_mut(&mut e), true, &[]);
     save_row(db, &e)?;
@@ -2234,7 +2284,8 @@ pub fn trash_restore(db: &Db, trash_id: i64) -> Result<ModChange> {
     if write { write_sidecar(&target, &sc)?; }
     let chars = matcher(db, &game)?;
     let here = Listing::whole(&target);
-    let (mut e, _) = build_entry(&game, &cx.root, &rel, !rel_disabled(&rel) && !here.only_off_inis(), &sc, &here, &chars);
+    let (mut e, facts) = build_entry(&game, &cx.root, &rel, !rel_disabled(&rel) && !here.only_off_inis(), &sc, &here, &chars);
+    note_library(db, &game, &mut e, &facts);
     e.update_available = prev.is_some_and(|p| p.update_available);
     crate::live::restored(db, &game, &mut e);
     attach_thumbs(&thumbs_dir(db), std::slice::from_mut(&mut e), true, &[]);

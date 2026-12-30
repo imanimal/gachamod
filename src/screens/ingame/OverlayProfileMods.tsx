@@ -20,6 +20,7 @@ import { onProfilesChanged, type useCharacters } from "../profiles/data";
 import { ProfileIcon } from "../profiles/ProfileIcon";
 import { NoneTile, Tile, tileOutfit, useFit, type TileState } from "./OverlayTiles";
 import { noneOf, OTHER, type Who } from "./overlayWho";
+import { copyShareCode } from "../modtools/shareCode";
 
 /** What a press does while the profile is the one in use: the same as on My mods. */
 export interface InUse {
@@ -154,6 +155,7 @@ export function ProfileMods({ game, p, only, everyone, mods, chars, inUse, way, 
         </div>
         {!p.active && <Button variant="primary" size="sm" icon="swap" onClick={onSwitch} disabled={way} title={t("Turns mods on and off to match {name}", { name: p.name })}>{way ? t("Switching") : t("Switch to it")}</Button>}
         <IconButton icon="edit" label={t("Rename")} onClick={() => onNaming(true)} />
+        <IconButton icon="link" label={t("Copy share code")} onClick={() => void copyShareCode({ game, scope: "profile", profileId: p.id })} />
         <IconButton icon="copy" label={t("Duplicate")} title={t("Make a copy of this profile")} onClick={onDuplicate} />
         <IconButton icon="trash" label={t("Delete")} disabled={only} title={only ? t("The only profile can't be deleted") : t("Delete this profile. Your mods stay installed. Undo brings it back")} onClick={onDelete} />
       </div>

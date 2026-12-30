@@ -5,6 +5,7 @@ import type { GameId } from "../../lib/api";
 import { t } from "../../lib/i18n";
 import { registerCommands, type Command } from "../../lib/search";
 import { currentGame, currentRoute, go } from "../../lib/store";
+import { copyShareCode } from "../modtools/shareCode";
 import { menuFor, rare, registerMenu, type MenuEntry } from "../../ui/ContextMenu";
 import { deleteProfile, duplicateProfile, exportProfile, openVersions, quickNewProfile, requestEdit, saveInto, setHidden, startNewProfile, switchTo } from "./actions";
 import { askHotkey } from "./HotkeyAsk";
@@ -25,6 +26,7 @@ registerMenu("profile", ({ game, id }: { game: GameId; id: number }): MenuEntry[
       ? { label: t("All profiles"), icon: "profiles", keys: "Ctrl+5", onClick: () => go("profiles") }
       : { label: t("View mods"), icon: "mods", title: t("See the mods in this profile, and add or take out mods"), onClick: () => go({ view: "profiles", profile: p.id }) },
     "-",
+    { label: t("Copy share code"), icon: "link", title: t("A line of text with links and your settings, to paste in a chat"), onClick: () => void copyShareCode({ game, scope: "profile", profileId: p.id }) },
     { label: t("Edit"), icon: "edit", title: t("Name, icon, colour, banner, and hotkey"), onClick: () => requestEdit(p.id) },
     { label: t("Rename"), icon: "edit", keys: "F2", onClick: () => requestEdit(p.id, "rename") },
     { label: p.hotkey ? t("Hotkey: {key}", { key: p.hotkey }) : t("Set a hotkey"), icon: "keyboard", title: hotkeysOn() ? t("A key combo that switches to it while the game runs, like Ctrl+Alt+1") : t("Profile hotkeys are turned off in Settings, so the key does nothing until you turn them on"),

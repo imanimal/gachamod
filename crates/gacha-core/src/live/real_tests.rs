@@ -509,7 +509,7 @@ fn where_a_switch_spends_its_time() {
     ms("menu_sync", &mut || { menu_sync(&d, "zzz"); });
     let mods = crate::library::list(&d, "zzz").unwrap();
     ms("quick facts", &mut || { for m in &mods { crate::ini::quick_facts(Path::new(&m.path)); } });
-    ms("stays_for_live", &mut || { for m in mods.iter().take(5) { stays_for_live(&d, "zzz", m); } });
+    ms("stays_for", &mut || { for m in mods.iter().take(5) { stays_for(&d, "zzz", m, |_| false); } });
     drop(d);
     drop(db);
     let _ = std::fs::remove_dir_all(&root);

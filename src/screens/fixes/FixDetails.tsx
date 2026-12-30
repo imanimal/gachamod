@@ -9,7 +9,7 @@ import { fixMods, fixerName, isDeadEnd, onlyWrong, stopWaiting, takeBackNote, tr
 import { gbToolId } from "../../lib/gamebanana";
 import { loadsItself } from "../../lib/games";
 import { openFeedback } from "../../lib/feedback";
-import { sentences, stops, t, tb, tn } from "../../lib/i18n";
+import { sentences, stops, t, tb, tn, tx } from "../../lib/i18n";
 import { oxford } from "../../lib/notes";
 import { emitApp } from "../../lib/store";
 import { Badge, Button, Drawer } from "../../ui/kit";
@@ -19,6 +19,7 @@ import { CharLink } from "../../ui/Links";
 import { toast, useToastFloor } from "../../ui/toast";
 import { versionLine } from "../browse/versions";
 import { getUpdate, openDetails, openModPage } from "../library/actions";
+import { knownMod } from "../library/menus";
 import type { NsfwMode } from "../library/Preview";
 import { FixButton, KeyPick } from "../modtools/FixButton";
 import { SharedParts } from "../modtools/ModInsides";
@@ -127,6 +128,7 @@ function ModBody({ game, card, adult, history }: { game: GameId; card: ModCard; 
           <h3><Icon name="warn" className={p.severity === "bad" ? "fix-bad" : "fix-warn"} />{p.fix?.kind === "version" ? versionLine(p.fix) : fileLine(p)}</h3>
           {p.fix?.kind === "version" && <VersionRows game={game} m={m} fix={p.fix} />}
           {p.fix?.kind === "keep" && <KeepRows game={game} m={m} p={p} />}
+          {p.fix?.kind === "on" && p.fix.modId && <p>{tx("{name} is in your mod {mod}", { name: p.fix.to ?? "", mod: <ModLink game={game} modId={p.fix.modId} name={knownMod(game, p.fix.modId)?.name ?? p.fix.to ?? ""} /> })}</p>}
           {own && (
             <dl className="fix-facts">
               <Fact label={t("What the fix does")}>{fixHint(game, p.fix!)}</Fact>

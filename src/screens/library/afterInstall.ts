@@ -294,6 +294,12 @@ export async function afterInstall(rawText: string, game: GameId, modIds: string
 async function turnOnNew(rawText: string, game: GameId, modIds: string[], asSent: boolean, page: number | null | undefined) {
   const old = OLD.test(rawText);
   const fix = installAction(rawText, game, modIds), view = modIds[0] ? viewMod(game, modIds[0], page) : undefined, open = modIds[0] ? fix ?? view : undefined;
+  // a library that came along for a mod: it is on already, and by its name the player knows it from the mod's own message
+  if (/^Got .+, which .+ needs/.test(rawText)) {
+    const needs = await stillNeeds(game), said = tb(rawText);
+    toast(needs ? needs.say(said) : said, false, needs?.act ?? view, needs?.act ? view : undefined, { tick: needs?.tick });
+    return;
+  }
   // the backend's text in the user's language, without names
   const { lead, kind, notes: rest } = plainText(rawText);
   let text = lead;
@@ -308,7 +314,7 @@ async function turnOnNew(rawText: string, game: GameId, modIds: string[], asSent
     const drop = !!mod?.source && dropping.delete(mod.source.modId);
     const forDrop = drop || (!!mod && (waiting.has(mod.id) || dropped.has(mod.id)));
     // one that still lacks something is named, with the button for it. In a run the shared message counts it
-    if (step && mod && !several && !forDrop) text = t("Installed {name}", { name: mod.name });
+    if (((step && !forDrop) || mod?.library) && mod && !several) text = t("Installed {name}", { name: mod.name });
     const tell = (head: string, r: Result) => (!step || forDrop ? say(game, whole(head), open, r, mod, drop) : say(game, whole(head), step, { ...r, lacks: true }, mod, drop, view));
     // a removed mod that an Undo downloaded again: on or off as it was, and the character's other skins stay
     const was = await takeAwaited(modIds);
@@ -318,7 +324,7 @@ async function turnOnNew(rawText: string, game: GameId, modIds: string[], asSent
       return;
     }
     if (asSent) { await tell(mod?.enabled ? text : turnOnText(text, kind), { on: !!mod?.enabled, prefOff: !mod?.enabled, off: [], old }); return; }
-    if (!enableNewPref.get() || !modIds.length) { await tell(turnOnText(text, kind), { on: false, prefOff: true, off: [], old }); return; }
+    if ((!enableNewPref.get() && !mod?.enabled) || !modIds.length) { await tell(turnOnText(text, kind), { on: false, prefOff: true, off: [], old }); return; }
     if (!mod || mod.enabled) { await tell(text, { on: false, prefOff: false, off: [], old }); return; }
     const others = liveCharacterOf(game, mod.id) ? [] : overlapping(mod, all);
     const keepBoth = others.length > 0 && (await settings.get(`${game}.oneSkin`).catch(() => null)) === "0";

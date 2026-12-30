@@ -67,6 +67,7 @@ import { installModSubWatch } from "./lib/subscriptions";
 import { followGame, isPlayLink, quickstart } from "./screens/home/quickstart";
 import { hungGone, sayHung } from "./screens/home/PlayButton";
 import { newsGone, sayGameNews } from "./screens/home/gameNews";
+import { pasteShareCode } from "./screens/modtools/shareCode";
 import { WaitTip } from "./ui/WaitTip";
 import { appReady, splashOver } from "./splash/splash";
 import { gameName, gameShort } from "./lib/games";
@@ -196,7 +197,9 @@ export function App() {
   useEffect(() => {
     const goTo = (p: GoEvent) => {
       if (currentGame()?.id !== p.game && allGames().some((g) => g.id === p.game)) setGame(p.game);
-      if (p.route) go(p.route);
+      // "Paste share code" in the menu over the game: the import window is this one's
+      if (p.route?.flag === "paste") { go({ view: "profiles" }); void pasteShareCode(); }
+      else if (p.route) go(p.route);
       if (p.ai) emitApp({ type: "ai", task: p.ai });
     };
     const open = (o: Opened) => {

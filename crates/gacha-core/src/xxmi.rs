@@ -92,6 +92,9 @@ pub fn find_root(custom: Option<&str>) -> Option<PathBuf> {
 
 fn exe_path(root: &Path) -> PathBuf { root.join("Resources").join("Bin").join(EXE_NAME) }
 
+/// XXMI Launcher's program is in `root`, not only its settings file.
+pub fn has_exe(root: &Path) -> bool { exe_path(root).is_file() }
+
 fn require_root(custom: Option<&str>) -> Result<PathBuf> {
     find_root(custom).ok_or_else(|| Error::NotSetUp(
         "XXMI Launcher isn't installed, or it moved. Install it or pick the XXMI Launcher folder in Settings".into()))

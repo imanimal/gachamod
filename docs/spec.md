@@ -503,7 +503,7 @@ UI:
     History. The search and the kind of problem narrow all of them. `fixes/cards.ts` decides view and button, from the best
     thing to press down. A mod only its author can repair says that first, whatever else is wrong: "Get the update" when there is a
     newer file, else "Turn off and wait" ("Turn off" or "Hide" for a mod without a page). Then the checked fixes ("Fix"), a newer file, a choice ("Choose a version", "Choose
-    one", "Change a key"), a fix nobody checked ("Try a fix"), a way elsewhere ("Get RabbitFX" and "Update XXMI" from
+    one", "Change a key"), a fix nobody checked ("Try a fix"), a way elsewhere ("Get RabbitFX", which finds and installs it, and "Update XXMI" from
     `modtools/libraries.ts`, "Turn on ..."), a new download. Shared keys come after everything that is broken: "Only while on screen" for
     mods that are never on screen together, "Use a free key" for mods of one character or one that can't wait (the first keeps its key), and
     "Change a key" where no key is free. A name on a card opens that mod.
@@ -581,7 +581,12 @@ UI:
 loader (a file named 3dmigoto or d3dx). The
   newest small file that repairs it after a game update follows it (`patchesFor`, `then`). The mod's page names the file
   before ("Most players take: ...") and after ("Installed: ..."), and the message after a card's install ends in "Other files", which opens them. Files numbered "1/2", "2/2" or
-  "part 1", "part 2" are all taken (`fileSet`). An update takes the newer file named most like the installed one
+  "part 1", "part 2" are all taken (`fileSet`). Files that are other pieces (an outfit and its shield: models of their own, next to none in
+  common, `piecesOf`) get a button beside Install that takes them all, "Install both files". Each file goes in under its own part of the title
+  ("Dracaene | Tide Pearl Shield", `fileTitle`), or with its words in brackets when another file of the page is in. A library
+  (a namespace other mods call, in inis that show nothing themselves: `QuickFacts::library`) goes into Mods/Libraries under its own name, on, without a
+  character, also from a mod's page or a tool's; it clashes with nothing and stays on in every profile whose mods call it. After each install gachamod gets the
+  libraries the mod calls that aren't here (`libraries.rs`): only a file whose inis declare the namespace counts. An update takes the newer file named most like the installed one
   (`updateFile`), and looks posted with the installed file are no update (`hasNewerFile`).
 - Mod details "File changes": each backup of the mod's files taken since its current files were installed (hash
   fix, fixer run, ORFix call, key rebind), newest 3 first, with Undo, or "Undone" and Redo. `backups.list` for one
@@ -968,6 +973,11 @@ active slot), moves saved values to the new path and namespace, and writes a sid
 (GameBanana id), `icon.png` and favourite. A mod with a gated ini and no copy stays where it is, with a note, and then
 NRMM's folders stay too. NRMM's files (the inis as it left them, its copies, `modname` and the like, and the rest of
 `_MANAGED_`) go to `<data>/trash/nrmm/<game>~<time>`. Returns an ImportResult; rescans.
+
+`pack/code.rs` (share codes): the same list of links as one line, `GM1-` + base64 (no padding) of its zlib. No files or
+pictures, notes left out, options and key changes in. `pack_code_make { req, copy }` returns `{ code, mods, unlinked,
+unlinkedNames, profiles }`. `pack_code_open { text }` reads the clipboard when `text` is null and returns the path of a .gmod file made
+in `cache/packs/codes`, which opens with `open-pack` like any other. Buttons: `screens/modtools/shareCode.ts`.
 
 ### Moving from other managers (migrate.rs)
 

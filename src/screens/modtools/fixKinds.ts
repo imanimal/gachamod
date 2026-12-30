@@ -7,7 +7,7 @@ export const POSSIBLE: ReadonlySet<string> = new Set(["orfix", "declare", "endif
 export const isPossibleFix = (f: ProblemFix) => POSSIBLE.has(f.kind);
 /** The player picks which file or version stays, or says whether a program goes into the game. */
 export const CHOICE: ReadonlySet<string> = new Set(["keep", "version", "first", "mine", "allow"]);
-/** What helps is somewhere else: Browse ("find", "page"), XXMI Launcher ("loader"), or another mod to turn on ("on"), which
+/** What helps is somewhere else: another download ("find"), Browse ("page"), XXMI Launcher ("loader"), or another mod to turn on ("on"), which
  *  changes the whole game (RabbitFX also removes the censor). */
 export const ELSEWHERE: ReadonlySet<string> = new Set(["on", "find", "page", "loader"]);
 

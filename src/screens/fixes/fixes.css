@@ -25,6 +25,7 @@
 .fix-foot > .fix-votes { flex: 1 1 100%; }
 .fix-foot .fix-vote { flex: 1 1 auto; display: flex; min-width: 0; }
 .fix-foot .fix-vote > .btn { flex: 1 1 auto; min-width: 0; padding-inline: .25rem; }
+.fix-on { display: flex; flex: none; padding-right: var(--s-1); }
 .fix-noundo { flex: 1 1 auto; min-height: 1.6rem; display: flex; align-items: center; }
 
 /* the box that selects a card stands in the picture's corner, before the tags */

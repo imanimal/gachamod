@@ -24,7 +24,8 @@ const WEAPON = /\b(weapons?|swords?|claymores?|polearms?|spears?|bows?|catalysts
 const TOOL_GROUP = /\btools?\b|\bfix(es)?\b|shaders?|utilit/i;
 
 /** The type of a mod without a character. The group folder and tags win over words in the name. */
-export function libKind(m: Pick<ModEntry, "name" | "folder" | "group" | "tags">): LibKind {
+export function libKind(m: Pick<ModEntry, "name" | "folder" | "group" | "tags" | "library">): LibKind {
+  if (m.library) return "tool";
   const where = `${m.group ?? ""} ${m.tags.join(" ")}`;
   // "(1.7 Fix)" and "[FIXED]" are version notes, not what the mod is
   const name = `${m.name} ${m.folder}`.replace(/\([^)]*\)|\[[^\]]*\]/g, " ");

@@ -40,6 +40,7 @@ import { exportProfile, patchProfile, renameProfile, restoreVersion, setMembers,
 import { profilesChanged, type useCharacters } from "./data";
 import { IconPicker } from "./ProfileEditor";
 import { ProfileIcon } from "./ProfileIcon";
+import { copyShareCode } from "../modtools/shareCode";
 import "../characters/characters.css";
 
 /** One switched copy per mod object, so a card keeps the same mod between recomputes and its memo holds. */
@@ -479,6 +480,7 @@ export function ProfilePage({ game, p, chars, busy, onSwitch, onEdit, renaming, 
           {p.active
             ? <Badge tone="accent" icon="check" title={t("The profile in use. Turning mods on or off anywhere saves here")}>{t("On now")}</Badge>
             : <Button variant="primary" icon="swap" busy={busy} progress={switchFill} onClick={onSwitch} title={t("Turns mods on and off to match {name}", { name: p.name })}>{t("Switch to it")}</Button>}
+          <IconButton icon="copy" label={t("Copy share code")} title={t("A line of text with links and your settings, to paste in a chat")} onClick={() => void copyShareCode({ game, scope: "profile", profileId: p.id })} />
           <IconButton icon="share" label={t("Share")} title={t("A small file with links to the mods and your settings, to send to a friend or another PC")} onClick={() => exportProfile(game, p)} />
           <IconButton icon="history" label={t("Restore an earlier version")} title={t("Restore an earlier version: the mods {name} had before a change", { name: p.name })}
             onClick={() => setVersionsOpen(true)} />

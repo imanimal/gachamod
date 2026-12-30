@@ -10,6 +10,7 @@ import { Badge, Button, Panel, TextField } from "../../ui/kit";
 import { toast } from "../../ui/toast";
 import "./modtools.css";
 import { ModLink } from "./ModLink";
+import { copyShareCode, pasteShareCode } from "./shareCode";
 
 function useMounted() {
   const live = useRef(true);
@@ -109,6 +110,9 @@ export function PacksPanel({ copy }: { copy?: boolean }) {
         {withMods.length > 1 && (
           <Button icon="share" onClick={() => share("all")} title={t("Mods and profiles for {games}", { games: withMods.map((x) => gameShort(x)).join(", ") })}>{t("Share every game")}</Button>
         )}
+        <Button icon="link" disabled={!g?.modCount} onClick={() => { if (g) void copyShareCode({ game: g.id, scope: "game" }); }}
+          title={g?.modCount ? t("A line of text with links and your settings, to paste in a chat") : t("This game has no mods to share yet")}>{t("Copy share code")}</Button>
+        <Button icon="paste" onClick={() => void pasteShareCode()} title={t("Add the mods and profiles from a share code you copied")}>{t("Paste share code")}</Button>
         <Button icon="import" onClick={() => void importOne()} title={t("Add the mods and profiles from a .gmod file someone shared")}>{t("Import a .gmod")}</Button>
       </div>
     </Panel>
