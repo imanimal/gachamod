@@ -1387,7 +1387,7 @@ dependencies = [
 
 [[package]]
 name = "gacha-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1426,7 +1426,7 @@ dependencies = [
 
 [[package]]
 name = "gacha-paint"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -1434,7 +1434,7 @@ dependencies = [
 
 [[package]]
 name = "gacha-trust"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "getrandom 0.3.4",
  "hex",
@@ -1445,7 +1445,7 @@ dependencies = [
 
 [[package]]
 name = "gachamod"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1472,7 +1472,7 @@ dependencies = [
 
 [[package]]
 name = "gachamod-cli"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1482,7 +1482,7 @@ dependencies = [
 
 [[package]]
 name = "gachamod-setup"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "base64 0.22.1",
  "gacha-core",
