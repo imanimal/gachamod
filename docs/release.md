@@ -55,7 +55,8 @@ npm run release -- 1.0.0 --notes "..."
 
 - The version is yours to pick, and only a name: copies go by the build number in `crates/gacha-core/build.txt`, which the script
   counts up and nobody sees. The same version again: `--replace` puts the new build in place of the one that is out, page, files
-  and tag. Copies from before 2026-12-27 (1.0.0, 1.1.0) know no builds and only take a release with another version.
+  and tag. Each file goes up beside the old one, is checked, and then takes its name, so the download stays up when an upload fails: run
+  the same command again with `--built`. Copies from before 2026-12-27 (1.0.0, 1.1.0) know no builds and only take a release with another version.
   It sets the version in `src-tauri/tauri.conf.json`,
   `package.json`, `package-lock.json` and `Cargo.toml` and commits "Release <version>".
 - Without `--notes`, the notes are the commit titles since the last tag. Write them yourself for the first public

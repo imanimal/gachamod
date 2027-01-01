@@ -47,6 +47,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { putFile } from "./release-files.mjs";
 import { wordingProblems } from "./wording.mjs";
 
 const REPO = "imanimal/gachamod";
@@ -118,6 +119,12 @@ if (sign && (promote || unsigned || bump || notes !== null)) fail(`--sign builds
 const meta = (k, build) => ({ kind: k, force, published: Math.floor(Date.now() / 1000), ...(build ? { build } : {}) });
 const BUILD_FILE = "crates/gacha-core/build.txt";
 const buildNow = () => Number(readFileSync(at(BUILD_FILE), "utf8").trim());
+/** Files onto a release that is out, one at a time, each checked before the next (release-files.mjs). */
+async function put(tag, ...files) {
+  for (const file of files) {
+    if (!(await putFile({ gh: (a) => run("gh", a, { ok: true }), repo: REPO, tag, file }))) fail(`Stopped there. What installed copies read still names the files from before. Run the same command again to go on (add --built if this built an installer).`);
+  }
+}
 const isUpdateFile = (name) => /^gachamod_.*update.*\.exe(\.sig)?$/.test(name);
 
 // what the notes say to people who have gachamod already
@@ -169,7 +176,7 @@ if (promote) {
     process.exit(0);
   }
   // the metadata goes up before the release turns Latest, so no copy reads the old one from it
-  run("gh", ["release", "upload", promote, file, "-R", REPO, "--clobber"], { show: true });
+  await put(promote, file);
   // GitHub won't mark a draft or a prerelease Latest
   const publish = [...(info.isDraft ? ["--draft=false"] : []), ...(info.isPrerelease ? ["--prerelease=false"] : [])];
   run("gh", ["release", "edit", promote, "-R", REPO, "--latest", ...publish], { show: true });
@@ -216,7 +223,7 @@ if (sign) {
     console.log(`${JSON.stringify(feed, null, 2)}\n\nDry run: nothing changed on GitHub. The files are in ${dir}.`);
     process.exit(0);
   }
-  run("gh", ["release", "upload", sign, join(dir, `${file}.sig`), latest, "-R", REPO, "--clobber"], { show: true });
+  await put(sign, join(dir, `${file}.sig`), latest);
   const body = join(dir, "notes.md");
   writeFileSync(body, info.body.replace(/\r/g, "").replace(byHand, live && live !== mine ? byHandOnce : itself(file)));
   run("gh", ["release", "edit", sign, "-R", REPO, "--latest", "--prerelease=false", ...(info.isDraft ? ["--draft=false"] : []), "--notes-file", body], { show: true });
@@ -367,15 +374,20 @@ if (off.length) fail(`The release notes read like a template. Reword:\n${off.map
 if (replace) {
   const [latest] = feedFiles.splice(1, 1);
   // the note copies read goes up last, once the file it names is there, and what it named before goes after that
-  run("gh", ["release", "upload", tag, ...setups, join(out, update), ...feedFiles, "-R", REPO, "--clobber"], { show: true });
-  run("gh", ["release", "upload", tag, latest, "-R", REPO, "--clobber"], { show: true });
+  await put(tag, join(out, update), ...feedFiles, ...setups, latest);
   if (!run("gh", ["api", "-X", "PATCH", `repos/${REPO}/git/refs/tags/${tag}`, "-f", `sha=${sha}`, "-F", "force=true"], { ok: true }).ok) {
     run("gh", ["api", "-X", "POST", `repos/${REPO}/git/refs`, "-f", `ref=refs/tags/${tag}`, "-f", `sha=${sha}`]);
   }
   run("gh", ["release", "edit", tag, "-R", REPO, "--title", `gachamod ${version}`, "--notes-file", body, "--draft=false", "--prerelease=false", "--latest"], { show: true });
-  for (const { name } of JSON.parse(alreadyOut.out).assets.filter((a) => isUpdateFile(a.name) && !a.name.startsWith(update))) {
-    run("gh", ["release", "delete-asset", tag, name, "-R", REPO, "--yes"], { ok: true });
+  // GitHub hands out the old note for a minute or so: the file it names stays until copies read the new one
+  const before = JSON.parse(alreadyOut.out).assets.map((a) => a.name).filter((n) => isUpdateFile(n) && !n.startsWith(update));
+  let told = false;
+  for (let i = 0; before.length && !told && i < 20; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 10_000));
+    told = await fetch(`https://github.com/${REPO}/releases/latest/download/latest.json`).then((r) => r.json()).then((f) => f.gachamod?.build === build, () => false);
   }
+  if (told) for (const name of before) run("gh", ["release", "delete-asset", tag, name, "-R", REPO, "--yes"], { ok: true });
+  else if (before.length) console.warn(`GitHub still hands out the old latest.json, so ${before.join(" and ")} stayed up. Delete them on the release's page later.`);
 } else run("gh", ["release", "create", tag, ...setups, join(out, update), ...feedFiles,
   "-R", REPO, "--target", sha, "--title", `gachamod ${version}`, "--notes-file", body, ...(unsigned ? ["--prerelease", "--latest=false"] : ["--latest"])], { show: true });
 run("git", ["fetch", "--tags", "--force", "origin"], { ok: true });
