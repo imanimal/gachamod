@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { errorText, type GameId, type GameState } from "../../lib/api";
 import { aiShown, askAi, useAiShow } from "../../lib/ai";
-import { categories, creatorPages, filterHq, inOrder, isAbort, isUnfiled, kindCategory, listByCreators, listMods, listOther, modsByNamedCreator, otherPlaces, useCharacterListOrNull, wordsFirst, type GbCard, type GbCategoryRef, type GbKind, type OtherPlaces } from "../../lib/gamebanana";
+import { FRONT_PER, categories, creatorPages, filterHq, inOrder, isAbort, isUnfiled, keepFront, keptFront, kindCategory, listByCreators, listMods, listOther, modsByNamedCreator, otherPlaces, useCharacterListOrNull, wordsFirst, type GbCard, type GbCategoryRef, type GbKind, type OtherPlaces } from "../../lib/gamebanana";
 import { oxford } from "../../lib/notes";
 import { ideasTask, surpriseMe } from "../../lib/recommend";
 import { ratingChoicesPref, useCreators, useHiddenMods, useNsfw, type NsfwMode } from "../../lib/prefs";
@@ -21,6 +21,7 @@ import { toast } from "../../ui/toast";
 import { Banner } from "./Banner";
 import { BannerSwitch } from "./BrowseSettings";
 import { CharRow } from "./CharRow";
+import { inPlace, isFront } from "./frontPage";
 import { HiddenMods } from "./HiddenMods";
 import { IsThis } from "./IsThis";
 import { usePull } from "./Pull";
@@ -79,6 +80,8 @@ interface Query {
   followed: number[] | null;
   prio: number[];
   per: number;
+  /** The page is this list, so it goes before what the rest of the app asks for. */
+  urgent: boolean;
 }
 
 interface Pages { items: GbCard[]; pinned: GbCard[]; page: number; complete: boolean; loading: boolean; error: string | null; dropped: number }
@@ -96,16 +99,27 @@ function keepPages(key: string, pages: Pages) {
   if (kept.size > 12) kept.delete(kept.keys().next().value!);
 }
 
-/** Pages of mods for a query. Each fetch reads pages until `want` mods pass the filters (at most 4 pages a time, 6
+/** The first page as the last start or visit had it: it shows while GameBanana is asked again. */
+function frontOf(q: Query | null): Pages | null {
+  const f = q && isFront(q) ? keptFront(q.gbId) : null;
+  return f && { ...START, items: f.items, pinned: f.pinned.filter((c) => c.submitter && q!.prio.includes(c.submitter.id)) };
+}
+/** How long the list waits for what stands over it (prioritized creators, a creator the search names). */
+const HEAD_MS = 1500;
+const orLate = <T,>(p: Promise<T>) => Promise.race([p, new Promise<null>((r) => window.setTimeout(() => r(null), HEAD_MS))]);
+
+/** Pages of mods for a query. `inUse`: somebody scrolled or points at a card, so the ones on screen stay where they are. Each fetch reads pages until `want` mods pass the filters (at most 4 pages a time, 6
  *  with Trending), so the browser can keep a batch ready below the ones it shows. */
-function usePages(q: Query | null, key: string, shown: (c: GbCard) => boolean, want: number) {
-  const [st, setSt] = useState<Pages>(() => (q && keptPages(key)) || START);
+function usePages(q: Query | null, key: string, shown: (c: GbCard) => boolean, want: number, inUse: () => boolean) {
+  const [st, setSt] = useState<Pages>(() => (q && keptPages(key)) || frontOf(q) || START);
   const ref = useRef(st);
   ref.current = st;
   const shownRef = useRef(shown);
   shownRef.current = shown;
   const wantRef = useRef(want);
   wantRef.current = want;
+  const inUseRef = useRef(inUse);
+  inUseRef.current = inUse;
   const ctrl = useRef<AbortController | null>(null);
 
   const fetchPages = useCallback(async (reset: boolean) => {
@@ -117,17 +131,28 @@ function usePages(q: Query | null, key: string, shown: (c: GbCard) => boolean, w
     let { items, pinned, page, complete, dropped } = reset ? START : ref.current;
     // the ref is set right away so a `more` in the same tick sees this fetch running
     const set = (s: Pages) => { ref.current = s; setSt(s); };
-    set(reset ? START : { ...ref.current, loading: true, error: null });
+    const old = reset ? frontOf(q) : null;
+    set(reset ? old ?? START : { ...ref.current, loading: true, error: null });
+    // decided once, when the new page is here: the kept cards stay in their places with the new ones after them
+    let stay: boolean | null = null;
     const seen = new Set([...items, ...pinned].map((i) => i.id));
     const prio = new Set(q.prio);
     const put = (loading: boolean, error: string | null = null) => {
       if (signal.aborted) return;
-      set({ items, pinned, page, complete, loading, error, dropped });
-      if (!loading && !error) keepPages(key, ref.current);
+      if (old && !page) { set({ ...old, loading, error }); return; }
+      stay ??= !!old && inUseRef.current();
+      const now = { items, pinned, page, complete, loading, error, dropped };
+      set(old && stay ? { ...now, items: inPlace(old.items, [...pinned, ...items]), pinned: old.pinned } : now);
+      if (loading || error) return;
+      keepPages(key, now);
+      if (reset && isFront(q)) keepFront(q.gbId, { items, pinned });
     };
+    // with nothing kept, the first page shows as it comes in
+    let headed = !q.prio.length;
+    const part = (list: GbCard[]) => { if (!signal.aborted && !old && !page && headed) set({ ...START, pinned, items: list.filter((i) => !seen.has(i.id)) }); };
     try {
       const sort = q.sort;
-      const listing = (n: number) => { const lq = { gbGameId: q.gbId, page: n, perPage: q.per, sort, categoryId: q.categoryId, search: q.search, signal }; return q.other ? listOther(q.other, lq) : listMods(lq); };
+      const listing = (n: number) => { const lq = { gbGameId: q.gbId, page: n, perPage: q.per, sort, categoryId: q.categoryId, search: q.search, signal, urgent: q.urgent, onPart: n === 1 && !q.hq && !q.other ? part : undefined }; return q.other ? listOther(q.other, lq) : listMods(lq); };
       const take = async (list: GbCard[]) => {
         let fresh = list.filter((i) => !seen.has(i.id));
         fresh.forEach((i) => seen.add(i.id));
@@ -151,13 +176,19 @@ function usePages(q: Query | null, key: string, shown: (c: GbCard) => boolean, w
         put(false, failed ? errorText(failed) : null);
         return;
       }
-      // creators the user prioritized come first: their best matches for this view, once, at the top
+      // creators the user prioritized come first: their best matches for this view, once, at the top. Sixty of them take many
+      // seconds, so the list is asked for at the same time and doesn't wait for the slow ones
+      let latePins: Promise<GbCard[]> | null = null;
+      const head = reset && q.prio.length && !first.length ? listing(1) : null;
+      head?.catch(() => {});
+      const pin = (list: GbCard[]) => { pinned = list; pinned.forEach((i) => seen.add(i.id)); };
       if (reset && q.prio.length) {
-        try {
-          const r = await listByCreators(q.prio.slice(0, 60), { gbGameId: q.gbId, sort, categoryId: q.categoryId, search: q.search, signal });
-          pinned = r.items.filter((i) => shownRef.current(i)).slice(0, 6);
-          pinned.forEach((i) => seen.add(i.id));
-        } catch (e) { if (isAbort(e)) throw e; }
+        const theirs = listByCreators(q.prio.slice(0, 60), { gbGameId: q.gbId, sort, categoryId: q.categoryId, search: q.search, signal, urgent: q.urgent })
+          .then((r) => r.items.filter((i) => shownRef.current(i)).slice(0, 6)).catch((e) => { if (isAbort(e)) throw e; return [] as GbCard[]; });
+        theirs.catch(() => {});
+        const list = await orLate(theirs);
+        if (list) pin(list); else latePins = theirs;
+        headed = true;
       }
       // GameBanana's mod search doesn't look at who made a mod: a search naming a creator lists their mods first
       let late: Promise<GbCard[]> | null = null;
@@ -166,13 +197,13 @@ function usePages(q: Query | null, key: string, shown: (c: GbCard) => boolean, w
         const named = modsByNamedCreator({ gbGameId: q.gbId, sort, categoryId: q.categoryId, search: q.search, signal }, known).catch((e) => { if (isAbort(e)) throw e; return [] as GbCard[]; });
         named.catch(() => {});
         // reading page after page for a creator takes ten seconds: the matches don't wait for that
-        const found = first.length ? await Promise.race([named, new Promise<null>((r) => window.setTimeout(() => r(null), 1500))]) : await named;
+        const found = first.length ? await orLate(named) : await named;
         if (!found) late = named;
         else if (found.length) { items = await take(found); if (!first.length) put(true); }
       }
       let tries = 0;
       while (!complete && tries < (q.hq ? 6 : 4) && (page < first.length || items.filter((i) => shownRef.current(i)).length < wantRef.current)) {
-        const r = await (first[page] ?? listing(page + 1));
+        const r = await (first[page] ?? (page ? null : head) ?? listing(page + 1));
         if (signal.aborted) return;
         page++; tries++;
         complete = r.complete;
@@ -180,6 +211,8 @@ function usePages(q: Query | null, key: string, shown: (c: GbCard) => boolean, w
         if (page <= first.length) items = wordsFirst(items, q.search);
         if (complete || page >= first.length) put(true);
       }
+      const pins = await latePins;
+      if (pins) pin(pins);
       const found = await late;
       if (found?.length) items = wordsFirst([...await take(found), ...items], q.search);
       put(false);
@@ -196,6 +229,14 @@ function usePages(q: Query | null, key: string, shown: (c: GbCard) => boolean, w
     const had = keptPages(key);
     if (had) { ref.current = had; setSt(had); } else void fetchPages(true);
     return () => ctrl.current?.abort();
+  }, [fetchPages, q]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Browse stood open while the window was away (the tray, a game): the first page is read again, unless it's in use
+  useEffect(() => {
+    if (!q || !isFront(q)) return;
+    const back = () => { if (!ref.current.loading && !keptPages(key) && !inUseRef.current()) void fetchPages(true); };
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
   }, [fetchPages, q]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const more = useCallback(() => {
@@ -287,7 +328,7 @@ function Browser({ gs, where, embedded, onExpand, character: fixedChar, kind: fi
   const key = JSON.stringify([gs.gamebananaId, f.sort, kind, character, categoryId, !!bundle, search, f.hq, f.followed ? subIds : null, prioIds, embedded]);
   const query = useMemo<Query | null>(() => (waitChars || waitCats ? null : {
     game, gbId: gs.gamebananaId, sort: f.sort, kind, categoryId, other: bundle, search, hq: f.hq, followed: f.followed ? subIds : null, prio: prioIds,
-    per: 50,
+    per: FRONT_PER, urgent: !embedded,
   }), [key, waitChars, waitCats]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // cards show a batch at a time, and the next batch is always loaded before it is needed
@@ -327,7 +368,9 @@ function Browser({ gs, where, embedded, onExpand, character: fixedChar, kind: fi
   }, [embedded]);
   const cap = embedded ? cols * 2 : limit;
 
-  const pages = usePages(query, key, shown, embedded ? cap : limit + step);
+  const list = useRef<HTMLDivElement>(null);
+  const inUse = () => (!embedded && (scroller()?.scrollTop ?? 0) > 8) || !!list.current?.querySelector(".gb-card:hover, .gb-card:focus-within");
+  const pages = usePages(query, key, shown, embedded ? cap : limit + step, inUse);
   const pinned = pages.pinned.filter(shown).slice(0, cap);
   const pinnedIds = new Set(pinned.map((p) => p.id));
   const ready = pages.items.filter((i) => shown(i) && !pinnedIds.has(i.id));
@@ -427,7 +470,6 @@ function Browser({ gs, where, embedded, onExpand, character: fixedChar, kind: fi
   }, [waiting, items.length, pages.complete, pages.error, backs]);
 
   // another search, sort or filter from the scrolled header: its list from the start, right under that header
-  const list = useRef<HTMLDivElement>(null);
   const listed = useRef(key);
   useLayoutEffect(() => {
     const el = scroller(), head = el?.querySelector(".page-h.is-stuck");

@@ -159,34 +159,43 @@ export interface ListQuery {
   categoryId?: number | null;
   search?: string;
   signal?: AbortSignal;
+  /** Somebody is looking at this list: it doesn't stand in line behind what other screens and the start ask for. */
+  urgent?: boolean;
+  /** Hears a page that takes several questions (the Ripe feed) as it comes in, from its first mod on without a gap. */
+  onPart?: (items: GbCard[]) => void;
 }
 
 export interface ListResult { items: GbCard[]; total: number; complete: boolean }
 
-// ── requests: at most 4 at once, one retry on a server error or a dropped connection, abortable ──
+// ── requests: at most 4 at once and 4 more for the list on screen, one retry on a server error or a dropped connection, abortable ──
 
 const OFFLINE = t("GameBanana didn't answer. Check your connection and try again.");
 type Json = Record<string, unknown>;
 
+const AT_ONCE = 4, WITH_URGENT = 8;
 let inFlight = 0;
-const waiting: Array<() => void> = [];
+const waiting: Array<{ go: () => void; urgent: boolean }> = [];
 
 function abortError(): Error { return new DOMException("Aborted", "AbortError"); }
 export const isAbort = (e: unknown): boolean => e instanceof DOMException && e.name === "AbortError";
 /** GameBanana answered 404: the page (a mod, a member) isn't there. */
 export const isNotFound = (e: unknown): boolean => e instanceof Error && (e as Error & { notFound?: boolean }).notFound === true;
 
-async function acquire(signal?: AbortSignal): Promise<void> {
-  if (inFlight < 4) { inFlight++; return; }
+async function acquire(signal?: AbortSignal, urgent = false): Promise<void> {
+  if (inFlight < (urgent ? WITH_URGENT : AT_ONCE)) { inFlight++; return; }
   await new Promise<void>((resolve, reject) => {
-    const go = () => { signal?.removeEventListener("abort", stop); inFlight++; resolve(); };
-    const stop = () => { const i = waiting.indexOf(go); if (i >= 0) waiting.splice(i, 1); reject(abortError()); };
+    const me = { go: () => { signal?.removeEventListener("abort", stop); inFlight++; resolve(); }, urgent };
+    const stop = () => { const i = waiting.indexOf(me); if (i >= 0) waiting.splice(i, 1); reject(abortError()); };
     if (signal?.aborted) { reject(abortError()); return; }
     signal?.addEventListener("abort", stop, { once: true });
-    waiting.push(go);
+    waiting.push(me);
   });
 }
-function release() { inFlight--; waiting.shift()?.(); }
+function release() {
+  inFlight--;
+  const first = waiting.findIndex((w) => w.urgent), i = first >= 0 ? first : inFlight < AT_ONCE ? 0 : -1;
+  if (i >= 0) waiting.splice(i, 1)[0]?.go();
+}
 
 function pause(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -198,17 +207,17 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /** Whatever was pressed for it waits from the moment it asks, its turn among the four included (lib/clickWait.ts). */
-const getJson = (url: string, signal?: AbortSignal): Promise<unknown> => tied(askJson(url, signal), { what: t("Waiting on GameBanana"), hold: HOLD.gb });
+const getJson = (url: string, signal?: AbortSignal, urgent?: boolean): Promise<unknown> => tied(askJson(url, signal, urgent), { what: t("Waiting on GameBanana"), hold: HOLD.gb });
 
 const notHere = () => Object.assign(new Error(t("gachamod doesn't have this mod.")), { notFound: true });
 
 /** How often GameBanana was asked in this session. */
 let questions = 0;
 
-async function askJson(url: string, signal?: AbortSignal): Promise<unknown> {
+async function askJson(url: string, signal?: AbortSignal, urgent?: boolean): Promise<unknown> {
   if (isBlockedLink(url)) throw notHere();
   questions++;
-  await acquire(signal);
+  await acquire(signal, urgent);
   try {
     for (let attempt = 0; ; attempt++) {
       let r: Response;
@@ -582,20 +591,34 @@ const FEED_PER = 15;
 async function ripePage(q: ListQuery, page: number): Promise<ListResult> {
   const per = Math.ceil(Math.min(50, Math.max(1, q.perPage ?? 30)) / FEED_PER);
   const first = (page - 1) * per + 1;
-  const parts = await Promise.all(Array.from({ length: per }, (_, i) => feedPage(q.gbGameId, first + i, q.signal)));
-  const seen = new Set<number>();
   // the feed moves while it's read, so a mod can come round on the next page too
-  const items = parts.flatMap((p) => p.items).filter((c) => (seen.has(c.id) ? false : (seen.add(c.id), true)));
+  const once = (list: GbCard[]) => { const seen = new Set<number>(); return list.filter((c) => (seen.has(c.id) ? false : (seen.add(c.id), true))); };
+  const here: Array<ListResult | undefined> = Array.from({ length: per });
+  let told = 0;
+  const parts = await Promise.all(here.map(async (_, i) => {
+    const r = here[i] = await feedPage(q.gbGameId, first + i);
+    // one that overtook the page before it waits for that one, so no card ever moves down
+    const n = here.findIndex((p) => !p);
+    if (q.onPart && n > told && !q.signal?.aborted) { told = n; q.onPart(once(here.slice(0, n).flatMap((p) => p!.items))); }
+    return r;
+  }));
+  if (q.signal?.aborted) throw abortError();
+  const items = once(parts.flatMap((p) => p.items));
   const total = Math.max(0, ...parts.map((p) => p.total));
   return { items, total, complete: parts.some((p) => p.complete) || page * per * FEED_PER >= total };
 }
 
-/** One page of the feed. It also lists requests, questions and works in progress: only mods are asked for. */
-function feedPage(gbGameId: number, page: number, signal?: AbortSignal): Promise<ListResult> {
+const feedNow = new Map<string, Promise<ListResult>>();
+/** One page of the feed. It also lists requests, questions and works in progress: only mods are asked for. Browse, Home and the
+ *  start ask for the same ones: a page on its way is asked for once, always goes first and is never called off, so whoever
+ *  leaves doesn't take it from the others. */
+function feedPage(gbGameId: number, page: number): Promise<ListResult> {
   const url = `${GB}/Game/${gbGameId}/Subfeed?_nPage=${page}&_sSort=default&_csvModelInclusions=Mod`;
-  return cached(`list:${url}`, MIN5, async () => {
+  const running = feedNow.get(url);
+  if (running) return joins(running);
+  const p = cached(`list:${url}`, MIN5, async () => {
     const charCat = charCatForGb(gbGameId);
-    const [raw, chars] = await Promise.all([getJson(url, signal), charsQuiet(charCat)]);
+    const [raw, chars] = await Promise.all([getJson(url, undefined, true), charsQuiet(charCat)]);
     const o = obj(raw);
     const meta = obj(o?._aMetadata);
     const records = arr(o?._aRecords);
@@ -608,7 +631,28 @@ function feedPage(gbGameId: number, page: number, signal?: AbortSignal): Promise
     }
     const total = num(meta?._nRecordCount) ?? items.length;
     return { items, total: total - hiddenIn(meta), complete: meta?._bIsComplete === true || (records.length === 0 && !hiddenIn(meta)) || page * FEED_PER >= total } satisfies ListResult;
-  });
+  }).finally(() => feedNow.delete(url));
+  feedNow.set(url, p);
+  return p;
+}
+
+/** The start of a game's Ripe list, kept between starts. `pinned`: what stood over it from prioritized creators. */
+export interface GbFront { items: GbCard[]; pinned: GbCard[] }
+/** How many mods of it are kept: one page as Browse asks for it. */
+export const FRONT_PER = 50;
+const FRONT_KEPT = 30 * 86_400_000;
+const frontKey = (gbGameId: number) => `gm.gb.front.${gbGameId}`;
+const fronts = new Map<number, GbFront>();
+export function keptFront(gbGameId: number): GbFront | null {
+  let f = fronts.get(gbGameId) ?? null;
+  if (!f) { f = storeGet<GbFront>("local", frontKey(gbGameId), FRONT_KEPT); if (f?.items?.length) fronts.set(gbGameId, f); else f = null; }
+  return f;
+}
+export function keepFront(gbGameId: number, front: GbFront) {
+  if (!front.items.length) return;
+  const f = { items: front.items.slice(0, FRONT_PER), pinned: front.pinned };
+  fronts.set(gbGameId, f);
+  storeSet("local", frontKey(gbGameId), f);
 }
 
 /** One page from GameBanana. A search with a short form in it ("cissia bh") is asked twice, as typed and written out
@@ -652,7 +696,7 @@ async function onePage(q: ListQuery, sort: GbSort, page: number): Promise<ListRe
   }
   const result = await cached(`list:${url}`, MIN5, async () => {
     const charCat = q.gbGameId ? charCatForGb(q.gbGameId) : null;
-    const [raw, chars] = await Promise.all([getJson(url, q.signal), charsQuiet(charCat)]);
+    const [raw, chars] = await Promise.all([getJson(url, q.signal, q.urgent), charsQuiet(charCat)]);
     const o = obj(raw);
     const meta = obj(o?._aMetadata);
     const records = arr(o?._aRecords);

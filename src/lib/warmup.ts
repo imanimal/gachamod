@@ -6,13 +6,13 @@
 // Also once a session per game, from the start on: the pictures each screen had in view the last time it opened
 // (localStorage gm.warm.<game>, noted by rememberScreen) are fetched and decoded, the screen on now first, then the rest
 // newest first, so each screen's first visit draws with its pictures (LazyImg's cache) instead of filling in.
-// The roster's portraits are looked up and the mod viewer's code is loaded the same way. Owner: skeleton.
+// The roster's portraits are looked up, the mod viewer's code is loaded and Browse's first page is read the same way. Owner: skeleton.
 import { characters, type GameId, type GameState } from "./api";
 import { characterList } from "./gamebanana";
 import { onlinePicturesPref } from "./prefs";
 import { requestPortraits } from "./portraits";
 import { scanFresh, scanMods, scanningMods } from "./scan";
-import { emitApp, type Route } from "./store";
+import { currentGame, emitApp, type Route } from "./store";
 import { preloadPicture } from "../ui/LazyImg";
 import { splashOver } from "../splash/splash";
 
@@ -104,7 +104,13 @@ function fetchScreens(game: GameId, at: Route): void {
   void first.then(() => import("../screens/library/ModViewer")).catch(() => {});
   // the profile list, so Profiles opens with it instead of a blank frame
   void first.then(() => import("../screens/profiles/data")).then((m) => m.loadProfiles(game)).catch(() => {});
+  readFront(game);
+  window.removeEventListener("focus", backAgain);
+  window.addEventListener("focus", backAgain);
 }
+/** Browse's first page, so the newest is there before it opens. */
+const readFront = (game: GameId) => { void import("../screens/browse/frontPage").then((m) => m.warmFront(game)).catch((e) => console.warn("Browse's first page:", e)); };
+const backAgain = () => { const g = currentGame(); if (g && warmed.has(g.id)) readFront(g.id); };
 
 const inView = (el: Element) => {
   const b = el.getBoundingClientRect();
